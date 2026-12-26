@@ -18,7 +18,7 @@ kit new short-cut --template story      # story | dialogue | product | explainer
 kit check  films/short-cut/film.mjs     # mistakes, in a second: unknown names, people walking too fast, empty pictures
 kit sheet  films/short-cut/film.mjs     # three stills of every shot, about a minute. Look at it
 kit draft  films/short-cut/film.mjs     # small video with sound
-kit render films/short-cut/film.mjs     # the film, about 3 s of work per second on a quiet computer; run it in the background
+kit render films/short-cut/film.mjs     # run in the background; estimate time from a representative shot on this machine
 ```
 
 `--only id,id` for some shots, `--vertical` for Reels and Shorts, `--square`. Results are in `films/<name>/out/`.
@@ -48,7 +48,7 @@ kit character list; ls films characters models textures 2>/dev/null   # what ear
 ## Steps
 
 1. **Find the point.** One sentence: what should the viewer feel or know at the end? Check facts if the film makes claims. Write the story as in `references/story.md`: 6 to 10 shots, 45 to 80 seconds, one idea per shot, a turn, an ending that calls back to the beginning.
-2. **Choose where.** Any country. Take the place from the story, not from habit: `kit place "street, city"`, then `kit scout <lat,lon>` for pictures with metres on them and the position of the pavements. At a famous building take its name instead: `place: 'taj-mahal'`, `kit scout taj-mahal` (`kit search --kind landmark` lists 42). Or `studio: true` for objects and explanations.
+2. **Choose where.** Any country. Take the place from the story: `kit place "street, city"`, then `kit scout <lat,lon>` for pictures with metres on them and the position of the pavements. For a mapped building use its ID: `place: 'taj-mahal'`, `kit scout taj-mahal` (`kit search --kind landmark --limit 100` lists the catalog). Or `studio: true` for objects and explanations.
 3. **Cast.** Characters who matter get a file (skill 3d-characters), so they stay the same. Others come from the street: `kit people <lat,lon>`.
 4. **Find things** with `kit search`; what the library does not have, find by web research as the skill 3d-assets describes; new surfaces, logos and labels: skill 3d-retexture.
 5. **Write `film.mjs`** from a template. Everything `S` can do is in `references/api.md`.

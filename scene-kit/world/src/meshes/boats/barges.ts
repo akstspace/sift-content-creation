@@ -9,7 +9,7 @@ import { ALONG, BRASS, CHROME, IRON, MAHOGANY, PAINT, SPAR, TEAK, WHITE, bucket,
 const TAR: Look = { color: 0x101112, rough: 0.55 }, ROOM = wood(0xb08a5a, 0.7, 0.6), GOLD = 0xc99a3c
 
 /** English narrowboat: as wide as a lock allows, painted panels, roses and diamonds, pots and cans on the roof. */
-export function narrowboat(q: number, variant = 0): Form {
+export function narrowboat(q: number, variant = 0, moored = true): Form {
   const k = new Form(q), near = isNear(k), N = q < 0.3 ? 20 : 44, L = 14, line: Look = enamel([0xd8b25a, 0xb8362a][variant & 1]), trim: Look = enamel([0x9c1f1c, 0x1d3a5f][variant & 1])
   const s: Lines = { length: L, beam: bend([[-0.004, 0.04], [0.05, 0.72, 0.05], [0.13, 1.03, 0.08], [0.9, 1.03, 0.06], [1, 0.62]]), sheer: bend([[0, 1.02], [0.09, 0.8, 0.08], [0.2, 0.68, 0.1], [0.9, 0.68, 0.06], [1, 0.76]]), keel: () => -0.5, full: bend([[0, 0.8], [0.14, 0.2, 0.1], [1, 0.22]]), rake: [0.55, 0.5] }
   const h = new Hull(s), z0 = -4.35, z1 = 5.7, y0 = 0.68, y1 = 1.74, wb = 0.95, wt = 0.83
@@ -46,7 +46,8 @@ export function narrowboat(q: number, variant = 0): Form {
   k.box(1.8, 0.02, len - 0.1, 0, { ...ROOM, color: 0x6b4a2c }, 0, 0.18, (z0 + z1) / 2).box(0.5, 0.7, 0.45, 0.03, TAR, -0.6, 0.55, -3.6).box(0.55, 0.42, 1.8, 0.04, cloth(0x7a2d2a, 0.7), 0.6, 0.45, -1.2).box(0.4, 1.2, 1.6, 0.01, ROOM, -0.55, 0.85, 1.5).box(1.8, 1.45, 0.04, 0, ROOM, 0, 0.95, 3.3)
   lantern(k, 0, 1.56, -1, 0xffd9a0, 1, 0.8)
   // Fore end: well deck with a cratch under black canvas, cans and a coil; stern: counter with the swan neck tiller
-  deck(k, h, 0.004, 0.1, TAR, { seam: null }); deck(k, h, 0.93, 1, trim, { seam: null, crown: 0.01 }); h.floor(k, wood(0x5a4630, 0.8, 0.6), () => 0.3, 0.1, 0.2)
+  const foredeck = deck(k, h, 0.004, 0.1, TAR, { seam: null })
+  deck(k, h, 0.93, 1, trim, { seam: null, crown: 0.01 }); h.floor(k, wood(0x5a4630, 0.8, 0.6), () => 0.3, 0.1, 0.2)
   const nose = -5.75, hood = (z: number, d: number) => { const w = lerp(0.92, 0.7, (z0 - z) / (z0 - nose)); return [[w, y0 + 0.08, z], [w * 0.55, 1.28 + d, z], [0, 1.72 + d, z], [-w * 0.55, 1.28 + d, z], [-w, y0 + 0.08, z]] as V3[] }
   k.skin(steps(z0, nose, near ? 9 : 2).map((z, i) => hood(z, near && i % 3 === 1 ? -0.035 : 0)), cloth(0x15181c), { flip: true }).skin([hood(nose, 0), hood(nose, 0).map(([, , z]) => [0, y0 + 0.08, z] as V3)], enamel(0x1d4a38), { flip: true })
   k.box(0.5, 0.42, 0.02, 0, { color: 0x10181a, rough: 0.06, enamel: true }, 0, 1.12, nose - 0.012); if (near) k.box(0.02, 0.44, 0.03, 0.004, MAHOGANY, 0, 1.12, nose - 0.02)
@@ -63,13 +64,15 @@ export function narrowboat(q: number, variant = 0): Form {
   if (near) { lifebuoy(k, [0.1, top + 0.03, 2.4], [0, 1, 0], 0.26); rolled(k, -0.1, top - 0.03, -3.1, 0.15); bucket(k, -0.1, top - 0.03, 5.1, 0x8f9496, 0.1); for (const z of [-2.8, 1.6, 4.0]) k.lathe([[0.03, 0], [0.03, 0.05], [0.08, 0.055], [0.06, 0.085], [0.001, 0.1]], BRASS, move(-0.05, top - 0.01, z), 12) }
   for (const z of [0.055, 0.965]) k.both((f) => { f.post(0.028, 0.028, 0.72, 0.86, IRON, h.point(z, 1)[0] * 0.6, h.z(z), 9) })
   lettered(k, h, NUMBER(), 0.83, 0.9, () => 0.4, () => 0.52, 0.006)
-  rope(k, [0.4, 0.86, h.z(0.055)], [1.03 + QUAY.gap, QUAY.top, -7.4], 0.1); rope(k, [0.4, 0.86, h.z(0.965)], [1.03 + QUAY.gap, QUAY.top, 7.3], 0.1)
+  if (moored) {
+    rope(k, [0.4, 0.86, h.z(0.055)], [1.03 + QUAY.gap, QUAY.top, -7.4], 0.1); rope(k, [0.4, 0.86, h.z(0.965)], [1.03 + QUAY.gap, QUAY.top, 7.3], 0.1)
+  } else if (near) rolled(k, 0, foredeck, h.z(0.055), 0.18)
   if (near) for (const z of [-3.4, 0.4, 4]) k.both((f) => f.rod([1.09, 0.5, z], [1.09, 0.12, z], 0.055, { color: 0x20262b, rough: 0.7 }, 10, 0.055, false).rod([1.09, 0.5, z], [1.0, 0.72, z], 0.007, enamel(0xe6e2d6), 5))
   return k
 }
 
 /** River barge that used to carry cargo and is lived on now: long low hold with skylights, wheelhouse aft. */
-export function barge(q: number, variant = 0): Form {
+export function barge(q: number, variant = 0, moored = true): Form {
   const k = new Form(q), near = isNear(k), N = q < 0.3 ? 20 : 46, L = 21.6, v = variant & 1, hullLook: Look = v ? { color: 0x23384a, rough: 0.45, enamel: true } : TAR, house: Look = v ? enamel(0xd9d2bd) : PAINT
   const s: Lines = { length: L, beam: bend([[-0.003, 0.1], [0.03, 1.2, 0.03], [0.1, 2.15, 0.07], [0.88, 2.3, 0.08], [0.97, 1.75, 0.05], [1.002, 0.9]]), sheer: bend([[0, 1.95], [0.08, 1.45, 0.08], [0.2, 1.05, 0.12], [0.82, 1.0, 0.1], [1, 1.4]]), keel: () => -0.7, full: bend([[0, 0.55], [0.12, 0.2, 0.08], [0.85, 0.2], [1, 0.6]]), rake: [0.5, 0.9] }
   const h = new Hull(s), below = (d: number) => (t: number) => s.sheer(t) - d
@@ -80,7 +83,7 @@ export function barge(q: number, variant = 0): Form {
   })
   h.transom(k, hullLook)
   const z0 = -6.6, z1 = 5.3, yd = 1.02, yc = 1.62, w = 1.72, steel: Look = { surf: 'metal-painted', color: v ? 0x6d7478 : 0x5b3a33, rough: 0.75 }
-  deck(k, h, 0.004, 1, steel, { seam: null, crown: 0.02, n: 18 })
+  const deckY = deck(k, h, 0.004, 1, steel, { seam: null, crown: 0.02, n: 18 })
   if (q < 0.3) {
     k.box(w * 2, yc - yd + 0.05, z1 - z0, 0, house, 0, (yc + yd) / 2, (z0 + z1) / 2).box(w * 2 + 0.1, 0.05, z1 - z0 + 0.1, 0, wood(0x8a7350), 0, yc + 0.04, (z0 + z1) / 2).both((f) => { for (const z of [-5, -2.4, 0.3, 3]) f.box(0.02, 0.32, 1.2, 0, { color: 0x10181a, rough: 0.06, glow: 0.12 }, w + 0.01, 1.36, z) })
     k.box(2.5, 1.0, 2.5, 0, MAHOGANY, 0, 1.55, 7.2).box(2.44, 0.72, 2.44, 0, { color: 0x1a2427, rough: 0.06 }, 0, 2.4, 7.2).box(2.8, 0.08, 2.9, 0, WHITE, 0, 2.84, 7.2).box(0.08, 0.08, 6.5, 0, SPAR, 0, 2.2, -5).box(0.5, 0.4, 1.0, 0, { color: 0x4f7038, rough: 0.9 }, -1, 1.95, 1.5)
@@ -110,8 +113,13 @@ export function barge(q: number, variant = 0): Form {
   if (near) for (const t of [0.24, 0.32, 0.4, 0.48, 0.56, 0.64, 0.72]) k.both((f) => { const p = h.point(t, h.at(t, 0.5)); porthole(f, [p[0] + 0.012, 0.5, p[2]], [1, 0, 0], 0.13, enamel(0xd8d4c6)) })
   k.both((f) => pushpit(f, [0.99, 0.95, 0.9].map((t) => { const p = h.point(t, 1); return [p[0] - 0.12, p[1], p[2]] as V3 }), 0.8, WHITE, 0.017))
   lettered(k, h, NAME(v ? 0x101010 : 0xffffff), 0.045, 0.2, below(0.27), below(0.09), 0.02); sternName(k, NAME(), 1.6, 0.9, 1.04, h.stern(0.9) + 0.006, h.stern(1.04) - h.stern(0.9))
-  tyres(k, h, 0.45, [-5.5, -1.8, 2, 5.8], 0.26, 1.0); flag(k, [0, 1.42, 10.5], 1.5, 0.7); if (near) { lifebuoy(k, [hw + 0.04, 1.5, 7.2], [1, 0, 0], 0.27); rolled(k, 0.9, 1.35, -8.2, 0.24); cushion(k, 1.0, 0.12, 0.45, cloth(0x8a3b2f), move(-1.0, yc + 0.17, 3.6)); bucket(k, 1.2, yc + 0.1, 3.9) }
-  for (const [z, d] of [[-8.9, -0.9], [8.9, 0.9]]) { const t = z / L + 0.5, p = h.point(t, 1); cleat(k, p[0] - 0.15, p[1] + 0.02, z); rope(k, [p[0] - 0.15, p[1] + 0.06, z], [2.3 + QUAY.gap, QUAY.top, z + d], 0.03, 0.018) }
+  tyres(k, h, 0.45, [-5.5, -1.8, 2, 5.8], 0.26, 1.0); flag(k, [0, 1.42, 10.5], 1.5, 0.7); if (near) { lifebuoy(k, [hw + 0.04, 1.5, 7.2], [1, 0, 0], 0.27); rolled(k, 0.9, deckY, -8.2, 0.24); cushion(k, 1.0, 0.12, 0.45, cloth(0x8a3b2f), move(-1.0, yc + 0.17, 3.6)); bucket(k, 1.2, yc + 0.1, 3.9) }
+  for (const [z, d] of [[-8.9, -0.9], [8.9, 0.9]]) {
+    const [x, y] = h.point(z / L + 0.5, 1, 0.15)
+    cleat(k, x, moored ? y + 0.02 : deckY(x, z), z)
+    if (moored) rope(k, [x, y + 0.06, z], [2.3 + QUAY.gap, QUAY.top, z + d], 0.03, 0.018)
+  }
+  if (!moored) return k
   // Gangway to the quay
   k.box(1.5, 0.05, 0.75, 0.01, ALONG, 2.65, 1.16, 4.4, 0, 0, 0.06); if (near) for (const e of [-0.34, 0.34]) k.rod([2.0, 1.95, 4.4 + e], [3.3, 2.05, 4.4 + e], 0.016, CHROME, 7).rod([2.0, 1.1, 4.4 + e], [2.0, 1.95, 4.4 + e], 0.016, CHROME, 7).rod([3.3, 1.18, 4.4 + e], [3.3, 2.05, 4.4 + e], 0.016, CHROME, 7)
   return k

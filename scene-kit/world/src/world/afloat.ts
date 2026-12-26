@@ -7,6 +7,7 @@ import { Herd, animal, type AnimalId } from '../meshes/animals'
 import { newAct, pose, type Act } from '../meshes/animals/moves'
 import { image } from '../textures/load'
 import { LEVEL, ripples, waterLook } from './water'
+import { swellHeight } from './swell'
 
 /** `long` bill to tail in metres, `pace` in m/s, `deep` how far the body sits below its own water line. */
 interface Kind { id: AnimalId; coat: number; long: number; pace: number; deep: number; /** What it does for its food */ eats: 'dives' | 'upends' | 'dips' | 'no' }
@@ -135,7 +136,7 @@ export class Afloat {
       if (isWater(nx, nz)) { b.x = nx; b.z = nz } else if (!isWater(b.x, b.z)) b.here = false
 
       // A coot goes under head first and pops up a little further on.
-      const A = b.act, still = 1 - Math.min(1, b.v / (k.pace * 0.5)), bob = 0.005 * Math.sin(time * 2.1 + b.phase)
+      const A = b.act, still = 1 - Math.min(1, b.v / (k.pace * 0.5)), bob = swellHeight(b.x,b.z) + 0.003 * Math.sin(time * 2.1 + b.phase)
       let sink = 0, pitch = -0.012 * Math.sin(time * 1.7 + b.phase) + 0.02 * Math.sin(time * 5.2 + b.phase) * b.v
       if (b.dive) {
         const was = b.dive
@@ -189,7 +190,7 @@ export class Afloat {
     this.leaves.forEach((l, i) => {
       l.x += (flow.x + 0.012 * Math.sin(time * 0.21 + i)) * dt; l.z += (flow.y + 0.012 * Math.cos(time * 0.17 + i * 2)) * dt
       l.yaw += l.spin * dt * 0.12
-      this.o.position.set(l.x, LEVEL + 0.004 + 0.003 * Math.sin(time * 1.9 + i), l.z)
+      this.o.position.set(l.x, LEVEL + 0.004 + swellHeight(l.x,l.z), l.z)
       this.o.rotation.set(0.05 * Math.sin(time * 1.3 + i), l.yaw, 0.05 * Math.cos(time * 1.6 + i * 3), 'YXZ')
       this.o.scale.setScalar(0.075 * l.s); this.o.updateMatrix(); m.setMatrixAt(i, this.o.matrix)
     })

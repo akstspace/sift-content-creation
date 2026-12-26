@@ -94,17 +94,20 @@ export function rope(k: Form, a: V3, b: V3, sag: number, r = 0.011, look = ROPE)
   // Knotted to a ring on the quay
   k.ball(r * 2.1, look, ...b, 1, 0.8, 1.3, 8).add(new THREE.TorusGeometry(0.05, 0.008, 6, k.q >= 0.5 ? 16 : 6).rotateY(Math.PI / 2), { color: 0x77706a, rough: 0.6, metal: 0.7 }, new THREE.Matrix4().makeTranslation(b[0] + 0.02, b[1] - 0.045, b[2]))
 }
-/** Rolled-up line lying flat. */
-export function rolled(k: Form, x: number, y: number, z: number, r = 0.14, look = ROPE) {
+/** Stowed line on a flat thwart or following the rise of the deck under each turn. */
+export function rolled(k: Form, x: number, y: number | ((x: number, z: number) => number), z: number, r = 0.14, look = ROPE) {
   const n = k.q >= 0.5 ? 60 : 14
-  k.tube(range(n).map((i) => { const a = (i / n) * Math.PI * 2 * 4, q = r * (0.45 + 0.55 * (i / n)); return [x + Math.cos(a) * q, y + 0.012 + (i % 15) * 0.0004, z + Math.sin(a) * q * 0.9] as V3 }), 0.01, look, n * 2, 5)
+  k.tube(range(n).map((i): V3 => {
+    const a = (i / n) * Math.PI * 2 * 4, q = r * (0.45 + 0.55 * (i / n)), px = x + Math.cos(a) * q, pz = z + Math.sin(a) * q * 0.9
+    return [px, (typeof y === 'number' ? y : y(px, pz)) + 0.009, pz]
+  }), 0.01, look, n * 2, 5)
 }
 /** Inflated fender on its line; hangs from `top`. */
-export function fender(k: Form, x: number, y: number, z: number, top: number, look: Look = { color: 0xe4e4dc, rough: 0.45 }, h = 0.44, r = 0.085) {
+export function fender(k: Form, x: number, y: number, z: number, top: V3, look: Look = { color: 0xe4e4dc, rough: 0.45 }, h = 0.44, r = 0.085) {
   const m = new THREE.Matrix4().makeTranslation(x, y, z)
   k.lathe([[0.001, -h / 2 - 0.02], [r * 0.45, -h / 2], [r * 0.85, -h * 0.42], [r, -h * 0.3], [r, h * 0.3], [r * 0.85, h * 0.42], [r * 0.45, h / 2], [0.022, h / 2 + 0.02], [0.02, h / 2 + 0.05], [0.001, h / 2 + 0.05]], look, m, 14)
   k.lathe([[r * 0.88, -h * 0.41], [r * 0.46, -h * 0.505]].reverse() as [number, number][], { color: 0x1d3d74, rough: 0.5 }, new THREE.Matrix4().makeTranslation(x, y, z).multiply(new THREE.Matrix4().makeScale(1.02, 1.005, 1.02)), 14)
-  k.rod([x, y + h / 2 + 0.04, z], [x - 0.05, top, z], 0.007, ROPE, 5)
+  k.rod([x, y + h / 2 + 0.04, z], top, 0.007, ROPE, 5)
 }
 export function cleat(k: Form, x: number, y: number, z: number, turn = 0) {
   const c: Look = { color: 0xc9cdd0, rough: 0.2, metal: 1 }

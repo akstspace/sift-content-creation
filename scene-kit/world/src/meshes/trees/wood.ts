@@ -140,7 +140,7 @@ function trunk(g: Leafage, l: Limb, limbs: Limb[], s: Spec, level: number, seed:
     g.tube(Q, R, clamp(Math.round(W * 330), 56, 110), s.bark, color, { ao: (p) => lerp(0.5, 1, smooth(p.y, -0.02, 0.4)), shape, tone, round, level: foot })
     R.splice(0, R.length, ...before)
   }
-  g.tube(P, R, level === 0 ? clamp(Math.round(W * 150), 20, 44) : level === 1 ? 13 : 5, s.bark, color, { ao, shape, tone: level < 2 ? tone : undefined, branch: sway, round, v0: level ? 0 : ys[0] + 0.09, level: foot })
+  g.tube(P, R, level === 0 ? clamp(Math.round(W * 150), 20, 44) : level === 1 ? 13 : 5, s.bark, color, { ao, shape, tone: level < 2 || s.aged ? tone : undefined, branch: sway, round, v0: ys[0] + 0.09, level: foot })
   if (level > 0) return
   const out = (a: number, y: number) => { const c = along(l.pts, y), i = ys.findIndex((q) => q >= y); return { p: c.p, R: lerp(l.r[c.i], l.r[c.i + 1], c.t) * shape(a, y, 0, Math.max(0, i)), dir: c.dir } }
 

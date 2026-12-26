@@ -1,4 +1,8 @@
 [
+{"id": "tex:oak-board", "name": "warm oak floor boards", "kind": "material", "tags": ["wood", "planks", "timber", "flooring", "brown", "varnish"], "size": [1.6, 1.6]},
+{"id": "tex:old-cedar", "name": "weathered cedar grain", "kind": "material", "tags": ["wood", "old", "timber", "knot", "beam", "door"], "size": [1.1, 1.1]},
+{"id": "tex:aged-lime", "name": "aged lime plaster", "kind": "material", "tags": ["wall", "stucco", "cream", "trowel", "render", "limewash"], "size": [2, 2]},
+{"id": "tex:flagstone", "name": "limestone flagstone paving", "kind": "material", "tags": ["stone", "floor", "paver", "pavement", "courtyard", "tile"], "size": [2.4, 2.4]},
 {"id": "tex:short-coat", "name": "short straight animal hair", "kind": "material", "tags": ["fur", "hide", "horse", "animal", "fine", "hair"], "size": [0.24, 0.24]},
 {"id": "tex:fur", "name": "curly fur", "kind": "material", "tags": ["wool", "fleece", "teddy", "animal", "cream", "soft"], "size": [0.34, 0.33]},
 {"id": "tex:planks-worn", "name": "worn painted planks", "kind": "material", "tags": ["wood", "boards", "old", "peeling", "colourful"], "size": [1.4, 1.4]},

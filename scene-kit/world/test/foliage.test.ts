@@ -11,6 +11,12 @@ const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
 const up = v(0, 1, 0), side = v(1, 0, 0), front = v(0, 0, 1), color = new THREE.Color(0x587540)
 const cell: Cell = { x0: 0, x1: 1, y0: 0, y1: 1, base: .5, layer: 1, mean: color, w: 1, h: 1 }
 
+function shader(m: typeof foliage | typeof foliageDepth) {
+  const s = { ...(m === foliage ? THREE.ShaderLib.standard : THREE.ShaderLib.depth), uniforms: {} } as Parameters<typeof m.onBeforeCompile>[0]
+  m.onBeforeCompile(s, {} as THREE.WebGLRenderer)
+  return s
+}
+
 describe('close vegetation', () => {
   it('bends a leaf along the rib from a point on the same triangle as the parent spray', () => {
     const g = new Leafage()
@@ -49,29 +55,72 @@ describe('close vegetation', () => {
     expect(data.every((x, i) => x === b.image.data![i])).toBe(true)
     expect(a.wrapS).toBe(THREE.RepeatWrapping)
     expect(a.wrapT).toBe(THREE.RepeatWrapping)
-    let lichen = 0, deep = 0
+    let lichen = 0, deep = 0, seams = 0
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 2] > 127) lichen++
       if (data[i + 3] < 192) deep++
+      if (data[i + 3] < 128) seams++
     }
     expect(lichen).toBeGreaterThan(100)
     expect(lichen).toBeLessThan(data.length / 16)
     expect(deep).toBeGreaterThan(100)
+    expect(seams).toBeGreaterThan(100)
+    expect(seams).toBeLessThan(deep)
     a.dispose(); b.dispose()
   })
 
   it('uses the same wind, time and deformation for foliage and its depth pass', () => {
-    const shaders = [foliage, foliageDepth].map((m, i) => {
-      const s = { ...(i ? THREE.ShaderLib.depth : THREE.ShaderLib.standard), uniforms: {} } as Parameters<typeof m.onBeforeCompile>[0]
-      m.onBeforeCompile(s, {} as THREE.WebGLRenderer)
+    const shaders = [shader(foliage), shader(foliageDepth)]
+    for (const s of shaders) {
       expect(s.uniforms.uTime).toBe(env.uTime)
       expect(s.uniforms.uWind).toBe(env.uWind)
       expect(s.vertexShader).toContain('windBlow(position)')
-      return s
-    })
+    }
     expect(shaders[0].fragmentShader).toContain('textureGrad(uBarkDetail')
     const deformation = shaders.map((s) => s.vertexShader.match(/vec3 windBlow[\s\S]*?return p;/)?.[0])
     expect(deformation[0]).toBeTruthy()
     expect(deformation[0]).toBe(deformation[1])
+  })
+
+  it('keeps reflection probe cutouts crisp and restores partial coverage for the main pass', () => {
+    const s = shader(foliage)
+    const target = new THREE.WebGLRenderTarget(1, 1)
+    const renderer = { getRenderTarget: () => target } as THREE.WebGLRenderer
+    const scene = new THREE.Scene(), camera = new THREE.Camera(), mesh = new THREE.Mesh(new THREE.BufferGeometry(), foliage)
+    const cutoff = (samples: number) => {
+      target.samples = samples
+      foliage.onBeforeRender(renderer, scene, camera, mesh.geometry, mesh, new THREE.Group())
+      return s.uniforms.uLeafCutoff.value
+    }
+    expect(foliage.alphaToCoverage).toBe(true)
+    expect(s.fragmentShader.match(/t\.a < uLeafCutoff/g)).toHaveLength(2)
+    const main = cutoff(4)
+    expect(main).toBeLessThan(.25)
+    expect(cutoff(0)).toBe(.5)
+    expect(cutoff(2)).toBe(main)
+    target.dispose(); mesh.geometry.dispose()
+  })
+
+  it('filters partial leaf cover in spray space and blends both baked views for the sun', () => {
+    const sun = shader(foliageDepth), eye = shader(foliage)
+    expect(sun.uniforms.uNoise).toBe(env.uNoise)
+    expect(sun.vertexShader).toContain('#define SUN_PASS')
+    for (const s of [sun, eye]) {
+      expect(s.fragmentShader).toContain('textureGrad(uLeaf, vec3(vLuv, floor(vMat))')
+      expect(s.fragmentShader).toContain('farTree(vLuv,')
+      expect(s.fragmentShader).toContain('mix(t.a, tb.a, f)')
+    }
+    expect(sun.fragmentShader).toContain('a < shadowCut(vLuv, vPhase)')
+    expect(sun.fragmentShader).toContain('mix(.37, cut, m.a)')
+    expect(sun.fragmentShader).not.toMatch(/gl_FragCoord|uTime|gap\s*</)
+  })
+
+  it('uses sun visibility and the baked leaf mask for diffuse scatter without adding an unshadowed beam', () => {
+    const { fragmentShader: frag } = shader(foliage)
+    expect(frag).toMatch(/plantShade\(\s*getSunShadow\([^)]+\), sunLight\.color/)
+    expect(frag).toContain('gTransmission = m.a')
+    expect(frag).toMatch(/leafScatter \+= incident .*fringe \* gTransmission/)
+    expect(frag).toContain('irradiance + leafScatter')
+    expect(frag).not.toContain('uSunCol')
   })
 })

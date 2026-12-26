@@ -45,10 +45,16 @@ export const AO = /* glsl */ `
     vec2 dir = vec2(cos(6.2831853 * phase), sin(6.2831853 * phase));
     mat2 turn = mat2(-.7373689, .6754903, -.6754903, -.7373689);
     float reach = min(radius / pixelWidth, .22 / max(px.x, px.y));
-    float sum = 0.;
+    // Keep four close samples around a planted foot or strut. A broad
+    // kernel alone tends to see the background between thin supports.
+    float contact = min(.085, radius * .52);
+    float nearReach = min(reach, contact / pixelWidth);
+    float sum = 0., local = 0.;
     for (int i = 0; i < 16; ++i) {
-      float k = (float(i) + .5) / 16.;
-      vec2 offset = round(dir * max(1., reach * (.018 + .86 * k * k)));
+      bool closeTap = i < 4;
+      float k = (float(i) - 3.5) / 12.;
+      float span = closeTap ? nearReach * (.13 + .18 * float(i)) : reach * (.035 + .84 * k * k);
+      vec2 offset = round(dir * max(1., span));
       dir = turn * dir;
       vec2 uv = center + offset * px;
       if (any(lessThan(uv, vec2(0.))) || any(greaterThan(uv, vec2(1.)))) continue;
@@ -64,11 +70,16 @@ export const AO = /* glsl */ `
       // A large depth jump at a small projected offset is usually a
       // detached foreground layer. Preserve the known floor contact case.
       float footprint = length(offset) * pixelWidth;
-      float limit = .04 * radius + 3. * footprint;
+      float limit = .04 * (closeTap ? contact : radius) + 3. * footprint;
       if (!receiver) contribution *= 1. - smoothstep(limit, 2. * limit, abs(delta.z));
-      sum += contribution * (1. - smoothstep(0., radius, d));
+      if (closeTap) local += contribution * (1. - smoothstep(.17 * contact, contact, d));
+      else sum += contribution * (1. - smoothstep(0., radius, d));
     }
-    gl_FragColor.r = 1. - fade * min(.82, sum * (receiver ? .17 : .135));
+    // Keep the near lobe concentrated on upward-facing receivers. Let
+    // the wider kernel take over as contact detail becomes subpixel.
+    float ground = smoothstep(.54, .94, dot(normal, uFloor.xyz));
+    float shortRange = mix(.17, .42, ground) * smoothstep(.9, 3., nearReach);
+    gl_FragColor.r = 1. - fade * min(.85, sum * (receiver ? .20 : .16) + shortRange * local);
   }`
 
 export const AO_BLUR = /* glsl */ `

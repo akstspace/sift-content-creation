@@ -118,10 +118,11 @@ async function setup(library) {
     // The studio faces +Z. Approach from the lit side; give long hulls and
     // vehicles more profile, and low objects a clearer view from above.
     // Both paper layers have +Z winding; view the printed side of the bunting.
-    const angle = t.id === 'papel-picado' ? 170 : { boat: 58, vehicle: 49, animal: 54, landmark: 26 }[kind] ?? 32
+    const aspect = { 'papel-picado':170, 'huaca-pucllana':68, 'national-martyrs-memorial':6, 'vidhana-soudha':12 }
+    const angle = aspect[t.id] ?? { boat: 58, vehicle: 49, animal: 54, landmark: 26 }[kind] ?? 32
     const low = t.size[1] < .4 * Math.max(...t.size)
     const elevation = t.id === 'papel-picado' ? 8 : t.id === 'litter-loose' ? 42 :
-      { tree: 8, animal: 10, vehicle: 12, boat: 19 }[kind] ?? (low ? 23 : 14)
+      { tree: 8, animal: 10, vehicle: 12, boat: 19, landmark:aspect[t.id] ? 7 : 14 }[kind] ?? (low ? 23 : 14)
     const rad = Math.PI / 180, fov = 26
     const back = new Vector3().setFromSphericalCoords(1, (90 - elevation) * rad, Math.PI - t.heading + angle * rad)
     const right = new Vector3(back.z, 0, -back.x).normalize(), up = new Vector3().crossVectors(back, right)
@@ -187,12 +188,6 @@ async function setup(library) {
     const t = S.put(id, 0, 0, { turn: 0, scale, tint: kind === 'vehicle' ? .98 : .35 })
     try {
       await S.ready()
-      // The usual studio sweep removes triangles within 3 cm of the ground.
-      // Here the wrapper and the underside of the bottle are the subject.
-      if (id === 'litter-loose') {
-        const parts = gt.world.copies.catalog.models(id, 0)
-        t.group.children.forEach((mesh, n) => { mesh.geometry = parts[n].lods[0].geo })
-      }
       if (t.beast) { t.beast.lookFor = 1e9; t.beast.look = -.22 } // keep the head turned towards the lens
       S.shoot({ d: 2, s: 0, y: 1 }, { d: 0, s: 0, y: .5 })
       for (let k = 0; k < (kind === 'animal' ? 6 : 1); k++) S.step(false, 0)
@@ -251,7 +246,7 @@ async function main() {
         foliage, map: join(LIB, 'studio-map') })
       const errors = []
       p.on('pageerror', e => errors.push(e.message))
-      p.on('console', m => { if (m.type() === 'error') errors.push(m.text().slice(0, 500)) })
+      p.on('console', m => { if (m.type() === 'error' || m.text().startsWith('No room on the street sheet')) errors.push(m.text().slice(0, 500)) })
       try {
         await p.addScriptTag({ content: `window.measure = ${measure}` })
         await p.evaluate(setup, sheets.flatMap(s => s.items))

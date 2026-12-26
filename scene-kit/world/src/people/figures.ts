@@ -423,32 +423,42 @@ const COLOR = /* glsl */ `
         // Let light through the lower stroma, retaining the dark pupil and
         // a narrow limbal ring just inside the chart's original radius.
         float stroma = smoothstep(pupil-.03,pupil+.11,r);
-        iris *= .77 + stroma * (.21 + .23*smoothstep(-.002,.003,-pEye.y));
-        iris *= 1. - .56*smoothstep(.81,.96,r);
-        vec3 white = mix(vec3(.46,.439,.407), vec3(.21,.156,.14), smoothstep(.39,1.,abs(w)));
+        iris *= .77 + stroma * (.18 + .36*smoothstep(-.002,.0035,-pEye.y));
+        iris *= 1. - .49*smoothstep(.81,.96,r);
+        vec3 white = mix(vec3(.43,.412,.39), vec3(.21,.156,.14), smoothstep(.33,1.,abs(w)));
+        // The translucent sclera picks up a little of the dark limbus.
+        white *= .88 + .12*smoothstep(0.,.0022,radius-irisRadius);
         float duct = 1. - smoothstep(-.84,-.63,w + b*24.);
         white = mix(white, lidSkin * vec3(.81,.37,.38), duct);
-        float limbus = .00015 + .85*aa;
+        float limbus = .00026 + aa;
         vec3 eyeColor = mix(iris, white, smoothstep(irisRadius-limbus,irisRadius+limbus,radius));
         // The socket already shades the globe. Confine contact shadows to
         // the lid edges so the sclera stays legible in a narrow aperture.
-        eyeColor *= (.49 + .51*smoothstep(-.00035,.0031,a)) * (.79 + .21*smoothstep(-.0002,.00165,b));
+        eyeColor *= (.46 + .54*smoothstep(-.00035,.0036,a)) * (.79 + .21*smoothstep(-.0002,.00165,b));
         // Shared upper light reflected by the two corneas. The tear film along
         // the lower lid catches a narrower glint. Both vanish behind the lids.
         vec3 V = normalize(vViewPosition), X = dFdx(-vViewPosition), Y = dFdy(-vViewPosition);
-        vec3 baseX = (X*qy.y-Y*qx.y)*side*sign(qx.x*qy.y-qx.y*qy.x);
+        float handed = sign(qx.x*qy.y-qx.y*qy.x);
+        vec3 baseX = (X*qy.y-Y*qx.y)*side*handed, baseY = (Y*qx.x-X*qy.x)*handed;
+        // Use the smooth socket normal so the reflection can cross mesh edges.
+        vec3 socket = normalize(vNormal);
+        baseX -= socket*dot(socket,baseX);
+        baseY -= socket*dot(socket,baseY);
         vec3 tangent = baseX / max(length(baseX),1.e-12);
-        // Reflect the same world-space key in both eyes, even after a cut.
+        vec3 up = baseY / max(length(baseY),1.e-12);
+        // The centre of corneal curvature travels less than the iris as the
+        // eye rotates. Project the same key and view into each eye's frame.
         vec3 key = mat3(viewMatrix) * uSunDir;
-        vec2 glint = vec2(side*pEye.x,pEye.y) - vec2(.0031*dot(key,tangent) + .0013*dot(V,tangent),.00065+.00185*key.y);
+        vec2 glint = vec2(side,1.) * mix(pEye,q,.32)
+          - vec2(.0031*dot(key,tangent) + .0013*dot(V,tangent), .00065 + .00185*dot(key,up) + .001*dot(V,up));
         // Broad sky reflection over the pupil, broken by the upper lashes.
         float window = bell(length(glint*vec2(.39,1.)),.00104 + .14*aa);
         float skyline = .74 + .26*band((glint.x+.32*glint.y)*1270.,.77);
-        float catchWidth = length(vec2(.00057,.72*aa));
+        float catchWidth = length(vec2(.00067,.72*aa));
         // Conserve the area of the point reflection and the width of the tear line as they blur.
-        float catchScale = .00057 / catchWidth;
-        pCatch = pWet * smoothstep(0.,.0011,a) * (1.-.41*down) * (1.32*catchScale*catchScale*bell(length(glint),catchWidth)
-          + .064*skyline*window + (.095+.1*duct)*bell(b-.00029,.0002+aa)*arch*(.0002/(.0002+aa)));
+        float catchScale = .00067 / catchWidth;
+        pCatch = pWet * smoothstep(0.,.0016,a) * (1.-.41*down) * (.72*catchScale*catchScale*bell(length(glint),catchWidth)
+          + .074*skyline*window + (.095+.1*duct)*bell(b-.00029,.0002+aa)*arch*(.0002/(.0002+aa)));
         diffuseColor.rgb = mix(diffuseColor.rgb, eyeColor, pWet);
       }
       if (vAt.y < .845 || vAt.x > .13) {
@@ -540,12 +550,13 @@ const COLOR = /* glsl */ `
   // The head atlas repeats the underside of the beard down its last rings.
   // Fade below the jaw into the actor's linear skin tone on BOTH charts.
   // Leave the nape under long hair, and dyed parts of the collar, intact.
-  float neck = 0.;
+  float neck = 0., below = vPhoto.y - ${CHIN_ROW - MOUTH_ROW}.;
   if (vKind == ${Kind.Head}) {
-    float below = vPhoto.y - ${CHIN_ROW - MOUTH_ROW}.;
     // The foreshortened underside samples the dark hair matte even on
     // clean-shaven charts. Fade it out before the upright neck begins.
-    neck = smoothstep(.36, 3.2, below) * (1. - smoothstep(16., 22., abs(vPhoto.x)));
+    // At the collar carry the match farther around each side on bare skin.
+    float flank = pSkin * smoothstep(4.,6.,below);
+    neck = smoothstep(.36, 3.2, below) * (1. - smoothstep(16. + 4.*flank, 22., abs(vPhoto.x)));
     if (about(${EXTRA.hair}).w < -.5) {
       neck = 0.;
       diffuseColor.rgb = mix(diffuseColor.rgb,about(${EXTRA.hair}).rgb * vec3(.5,.46,.42),smoothstep(.15,2.4,below));
@@ -554,12 +565,21 @@ const COLOR = /* glsl */ `
     neck = pSkin * (1. - smoothstep(.055, .115, vAt.y));
   }
   if (neck > 0.) {
+    // Both charts use the same rest-space skin. Stretch a coarser sample
+    // across the throat for shallow transverse folds with filtered relief.
     float pore = texture(uPores, vCard * 20.).r - .5;
     float mottling = soft(vCard * 95.) - .5;
+    float folds = texture(uPores, vCard * vec2(1.3,4.)).r - .5;
     vec3 tone = about(${EXTRA.hand}).rgb * vec3(.79, .76, .74);
-    diffuseColor.rgb = mix(diffuseColor.rgb, tone * (1. + .17*pore + .065*mottling), neck);
-    pSkin = mix(pSkin, 1., neck); pRough = mix(pRough, .63 - .13*pore + .08*mottling, neck);
-    pGloss = mix(pGloss, .72, neck); pAmp *= 1. - neck; pPore = mix(pPore, .52*pore, neck);
+    if (vKind == ${Kind.Head}) {
+      // The slight hollow inside each tendon fades before the collar overlap.
+      float ridge = abs(vPhoto.x) - (22.5 - 2.*below);
+      tone *= 1. + (.052*bell(ridge,2.2) - .074*bell(ridge+3.1,2.8)) * (1. - smoothstep(4.,6.,below));
+    }
+    tone *= 1. + .2*pore + .16*folds + vec3(.054,.103,.124)*mottling;
+    diffuseColor.rgb = mix(diffuseColor.rgb, tone, neck);
+    pSkin = mix(pSkin, 1., neck); pRough = mix(pRough, .63 - .13*pore + .08*mottling - .04*folds, neck);
+    pGloss = mix(pGloss, .72, neck); pAmp *= 1. - neck; pPore = mix(pPore, .62*pore + .48*folds, neck);
   }
   // Follow the cloth chart as the actor moves. Horizontal folds catch more
   // rain; splashes soak hems and shoes. Keep skin, glasses and eyes separate.

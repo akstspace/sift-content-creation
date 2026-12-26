@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { Look } from '../vehicles/form'
 import { coat } from '../vehicles/coat'
+import { SWELL, swellUniforms } from '../../world/swell'
 
 /**
  * What makes a painted body a boat: it rocks on the water while its lines stay tied to the quay, the water has left its
@@ -115,12 +116,23 @@ hullCoat.onBeforeCompile = (s, gl) => {
   coat.onBeforeCompile(s, gl)
   setBoatPlace(place || 'nl')
   s.uniforms.uArt = art
+  Object.assign(s.uniforms, swellUniforms)
   const v = s.vertexShader
-  s.vertexShader = v.replace('#include <common>', `#include <common>\n${/uniform float uTime/.test(v) ? '' : 'uniform float uTime;'} attribute vec4 tide; varying vec4 vTide;`)
-    // Heave, roll and pitch, each boat in its own time. Colour and dirt stay with the hull: they use the place at rest.
+  s.vertexShader = v.replace('#include <common>', `#include <common>\n${SWELL}\nattribute vec4 tide; varying vec4 vTide;`)
+    // Sample one tangent plane per mooring. The quay end of each line
+    // stays pinned. Attenuate angular response along a long keel.
     .replace('#include <project_vertex>', `{
-        float q = vPose.w * 6.28, k = tide.x, heave = sin(uTime * 1.13 + q) * .014 + sin(uTime * 1.97 + q * 3.) * .006, roll = (sin(uTime * 1.31 + q * 2.) * .012 + sin(uTime * .47 + q) * .008) * k, pitch = sin(uTime * .83 + q * 5.) * .0035 * k;
-        transformed = vec3(transformed.x - transformed.y * roll, transformed.y + transformed.x * roll - transformed.z * pitch + heave * k, transformed.z + transformed.y * pitch); vTide = tide;
+        // A studio model or a physics body already owns its world transform.
+        // Only moorings packed below street level get the ambient motion.
+        #ifdef USE_INSTANCING
+          if (vPose.z < -.5) {
+            vec3 wave = swellAt((modelMatrix * instanceMatrix[3]).xz);
+            float roll = clamp(dot(wave.xy,vec2(vPose.y,-vPose.x)) * .42,-.038,.038);
+            float pitch = clamp(-dot(wave.xy,vPose.xy) * .12,-.009,.009);
+            transformed += tide.x * vec3(-transformed.y * roll, transformed.x * roll - transformed.z * pitch + wave.z, transformed.y * pitch);
+          }
+        #endif
+        vTide = tide;
       }
       #include <project_vertex>`)
   s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D uArt; varying vec4 vTide;')

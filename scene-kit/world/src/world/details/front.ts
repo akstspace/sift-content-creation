@@ -21,6 +21,8 @@ export class Front {
   /** Width of a bay and height of a storey */ readonly cw: number; readonly ch: number
   readonly holes: Hole[] = []
   door: Hole | null = null
+  /** Ground storey, including its doorway and rain roof, built as one timber front. */
+  machiya = false
   /** How much work it gets: 2 on the street the house looks at, 1 on side streets, 0 across a wide road or a yard */ grade: 0 | 1 | 2 = 1
   /** Where the garage door is */ drive: [number, number] | null = null
   readonly shops: { s: number; w: number; h: number; /** counted along the wall, as facade.ts counts them */ k: number }[] = []

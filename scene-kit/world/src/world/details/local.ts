@@ -3,12 +3,14 @@ import { balcony, flight, thin } from './balcony'
 import { dice, on, spare, type Front, type Site } from './front'
 import { F, dim, glass, metal, trim, type Paint } from './pen'
 import { bush, fern, leaves } from './plants'
+import { machiya } from './machiya'
 
 /** Big things on a front that only some places have. They hide windows, so they come before those. */
 export function local(t: Site) {
   const { p, region } = t, f = t.main, { code, hood } = p
   if (!f || p.kind < 0 || p.min > 0.5 || f.office || f.bent) return
   on(t, f)
+  if (code === 'jp' && machiya(t, f)) return
   if (region === 'us-so' && hood === 'old') gallery(t, f)
   if ((region === 'gr-cy' && hood !== 'flats' && p.rand(840) < 0.45) || (code === 'jp' && (hood === 'row' || hood === 'flats') && f.b.floors === 2 && p.rand(840) < 0.14)) stairs(t, f)
   if (code === 'cn' && (hood === 'old' || hood === 'row') && region !== 'cn-gd') gate(t, f)
@@ -20,7 +22,7 @@ export function adorn(t: Site) {
   const { p, region } = t, f = t.main, { code, hood } = p
   if (!f || p.kind < 0 || p.min > 0.5 || f.office) return
   on(t, f)
-  if (code === 'cn' && hood === 'old' && p.rand(850) < 0.45 || code === 'jp' && f.b.ground > 0 && p.rand(850) < 0.3) lanterns(t, f)
+  if (code === 'cn' && hood === 'old' && p.rand(850) < 0.45 || code === 'jp' && !f.machiya && f.b.ground > 0 && p.rand(850) < 0.3) lanterns(t, f)
   const bloom = ['gr-cy', 'fr-mi', 'es-an', 'mx-yu', 'it-so', 'tr-eg'].includes(region) ? 0.26 : region === 'gb-co' ? 0.3 : code === 'gr' || code === 'gb' && hood === 'villa' ? 0.12 : 0
   if (hood !== 'biz' && hood !== 'flats' && p.rand(851) < bloom && !f.b.ground && spare(t)) creeper(t, f, region === 'gb-co' || code === 'gb')
   rollers(t)

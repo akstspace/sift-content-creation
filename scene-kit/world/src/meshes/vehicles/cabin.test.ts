@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import { Color, InstancedMesh, ShaderLib, Vector3, type WebGLRenderer } from 'three'
 import { vehicle } from '../vehicles'
+import { fields } from './car'
+import { carSpec } from './cars'
 import { type CabinJoint, type CabinSeat, FX } from './form'
 import { scriptedCar, seatPlan } from './motion'
 import { Traffic } from '../../world/traffic'
@@ -96,7 +98,41 @@ test('ambient traffic preserves the party through far, mid and near draws and in
   expect(near.getX(0)).toBe(traffic.cars[0].occupants!.x)
 })
 
-test.each([['sedan', 0.182], ['bus-gb', 0.22], ['truck-box', 0.182]] as const)('%s keeps wrists on the steering rim and elbows anchored', (id, radius) => {
+test.each(['suv', 'sedan'] as const)('%s front shoulders meet the backrests with room for both heads', id => {
+  const spec = carSpec(id, 0), { cab } = fields(spec), model = vehicle(id)
+  for (const g of [model.near, model.mid!]) {
+    const seats = g.userData.seats as CabinSeat[], joints = g.userData.joints as CabinJoint[]
+    const { position, surf } = g.attributes
+    const wheel = joints.find(j => j.tilt > 0)!
+    for (const kind of ['driver', 'front']) {
+      const seat = seats.find(s => s.kind === kind)!
+      const head = joints.find(j => j.start === seat.start)!
+      let roof = -Infinity, rear = -Infinity, shoulder = -Infinity
+      for (let i = head.start; i < head.end; i++) {
+        const x = position.getX(i), y = position.getY(i), z = position.getZ(i)
+        roof = Math.max(roof, cab(x, y, z))
+        rear = Math.max(rear, z)
+      }
+      // Distance to the restraint's front face, allowing for the head mesh itself.
+      const gap = spec.seats[0] + 0.37 - 0.055 - rear
+      expect(gap).toBeGreaterThan(0.025)
+      expect(gap).toBeLessThan(0.12)
+      expect(roof).toBeLessThan(-0.02)
+      for (let i = head.end; i < seat.end; i++) {
+        const y = position.getY(i), below = head.centre[1] - y
+        if (surf.getX(i) !== FX.cloth || below < 0.27 || below > 0.4) continue
+        const back = spec.seats[0] + 0.28 + (y - spec.frame.belt + 0.11) * Math.tan(0.24)
+        shoulder = Math.max(shoulder, position.getZ(i) - back + 0.085)
+      }
+      expect(shoulder).toBeGreaterThan(-0.035)
+      expect(shoulder).toBeLessThan(0.075)
+      if (kind === 'driver') expect(head.centre[2] - wheel.centre[2]).toBeLessThan(0.65)
+      else expect(Math.abs(head.centre[0] - wheel.centre[0])).toBeGreaterThan(0.5)
+    }
+  }
+})
+
+test.each([['sedan', 0.182], ['suv', 0.182], ['bus-gb', 0.22], ['truck-box', 0.182]] as const)('%s keeps wrists on the steering rim and elbows anchored', (id, radius) => {
   const source = vehicle(id).near, rig = scriptedCar(source, 0.3, true)!
   const { position, hub, surf, drive } = rig.geometry.attributes
   const joints = source.userData.joints as CabinJoint[]

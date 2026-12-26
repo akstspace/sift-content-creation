@@ -6,7 +6,11 @@
 //     colour: 0x..., rough: 0..1, metal: 0..1, amount: 0..1, bump: 0..2, part: 'name or pattern', uv: true,
 //     all: true to paint the tyres, lights and seats of a vehicle too,
 //     sides: { front: './front.png', back, left, right, top } }                  seen from outside; a picture covers the side, { picture, width, x, y } is a sticker in metres
+import materials from './library/materials.json' with { type: 'json' }
 const SIDES = ['front', 'back', 'right', 'left', 'top']
+// The stage's model index excludes material entries. Resolve physical repeats
+// here too, so a film and an asset preview agree when size is omitted.
+export const materialRepeat = (id, library) => library.get(id)?.size?.[0] ?? materials.find(m => m.id === id)?.size[0] ?? 1
 let three
 const pictures = new Map()
 /** Names of the parts of a model that can be painted on their own */
@@ -26,7 +30,9 @@ async function picture(url, colour = false, sticker = false) {
 }
 const exists = async (url) => (await fetch(url, { method: 'HEAD' })).ok
 
-let layers = 0
+// Layer numbers need only be unique within one material. Reuse identical
+// shader programs across many copies while each keeps its own transforms.
+const layers = new WeakMap()
 // Untinted, so the block colour remains the albedo or bare-metal reflectance.
 const finishes = {
   paper: [.93, 0], plaster: [.87, 0], rubber: [.76, 0], satin: [.34, 0], enamel: [.21, 0],
@@ -43,7 +49,7 @@ export function validateFinish(look) {
   const [rough, metal] = finishes[look.finish]
   return { ...look, rough: look.rough ?? rough, metal: look.metal ?? metal }
 }
-export async function cover(thing, look, library) {
+export async function cover(thing, look, library, accept) {
   look = validateFinish(look)
   three ??= await import('/three/build/three.module.js')
   if (thing.beast) throw new Error(`${thing.id} is one of the stage's own animals; only birds, cats, goats and squirrels are; all others can be painted`)
@@ -53,7 +59,7 @@ export async function cover(thing, look, library) {
     const own = material.startsWith('tex:'), base = own ? `/tex/${material.slice(4)}` : `/film/${material.replace(/^\.\//, '')}`, one = /\.(jpe?g|png|webp)$/i.test(material)
     U.pMap = { value: await picture(one ? base : `${base}/color.jpg`, true) }; D.push('P_MAP')
     if (!one) { if (await exists(`${base}/normal.jpg`)) { U.pNormal = { value: await picture(`${base}/normal.jpg`) }; D.push('P_NORMAL') } if (await exists(`${base}/rough.jpg`)) { U.pRough = { value: await picture(`${base}/rough.jpg`) }; D.push('P_ROUGH') } }
-    size ??= own ? library.get(material)?.size?.[0] ?? 1 : 1
+    size ??= own ? materialRepeat(material, library) : 1
   }
   if (sides) for (const k of SIDES) if (sides[k]) { const q = typeof sides[k] === 'string' ? { picture: sides[k] } : sides[k], t = await picture(`/film/${q.picture.replace(/^\.\//, '')}`, true, true); placed[k] = [q, t]; U[`pS${k}`] = { value: t }; D.push(`P_${k.toUpperCase()}`) }
   if (!material && !sides && colour !== undefined) D.push('P_FLAT')
@@ -75,12 +81,19 @@ export async function cover(thing, look, library) {
   let n = 0; const want = part && new RegExp(part, 'i')
   for (const [o, m] of list) {
     const swap = (old) => {
+      if (accept && !accept(old, o)) return old
       if (want && !want.test(old.name || o.name || 'body')) return old
       n++
-      const q = old.clone(), first = old.onBeforeCompile, key = old.customProgramCacheKey(), layer = ++layers, mine = Object.fromEntries(Object.entries({ ...U, pObject: { value: m } }).map(([k, v]) => [`${k}_${layer}`, v]))
+      const q = old.clone(), first = old.onBeforeCompile, key = old.customProgramCacheKey(), layer = (layers.get(old) ?? 0) + 1, mine = Object.fromEntries(Object.entries({ ...U, pObject: { value: m } }).map(([k, v]) => [`${k}_${layer}`, v]))
+      layers.set(q, layer)
       if (uv && !o.geometry.attributes.uv) throw new Error(`${thing.id} has no UV layout; leave out uv: true`)
       q.name = old.name; q.customProgramCacheKey = () => `${key}|paint${layer}|${D}`
-      q.onBeforeCompile = (s, gl) => { first?.call(old, s, gl); Object.assign(s.uniforms, mine); s.vertexShader = put(s.vertexShader, vertex(D), layer); s.fragmentShader = put(s.fragmentShader, fragment(D), layer) }
+      q.onBeforeCompile = (s, gl) => {
+        first?.call(old, s, gl)
+        Object.assign(s.uniforms, mine)
+        s.vertexShader = put(s.vertexShader, vertex(D), layer)
+        s.fragmentShader = paintFragment(s.fragmentShader, D, layer)
+      }
       return q
     }
     o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material)
@@ -90,6 +103,16 @@ export async function cover(thing, look, library) {
 const define = (D) => D.map((d) => `#define ${d}\n`).join('')
 /** Puts the pieces in; every coat of paint has names of its own, so that one can go over another. */
 const put = (code, pieces, layer) => pieces.reduce((c, [at, piece]) => c.replace(at, () => piece.replace(/\b(p[A-Z]\w*|P_[A-Z]+)\b/g, `$1_${layer}`)), code)
+// Every coat goes under the damp film. Keep the insertion point for later
+// layers; other shaders use the standard physical-material boundary.
+export function paintFragment(code, defines, layer) {
+  const pieces = fragment(defines)
+  if (code.includes('// KIT_FINISH')) {
+    const [at, piece] = pieces[1]
+    pieces[1] = ['// KIT_FINISH', piece.replace(at, '// KIT_FINISH')]
+  }
+  return put(code, pieces, layer)
+}
 const vertex = (D) => [['#include <common>', `#include <common>\n${define(D)}uniform mat4 pObject; varying vec3 pAt, pOut;\n#ifdef P_UV\nvarying vec2 pUv;\n#endif`], ['#include <begin_vertex>', '#include <begin_vertex>\npAt = (pObject * vec4(position, 1.)).xyz; pOut = normalize(transpose(inverse(mat3(pObject))) * normal);\n#ifdef P_UV\npUv = uv;\n#endif']]
 const fragment = (D) => [['#include <common>', `#include <common>\n${define(D)}uniform float pAmount, pBump, pSize, pRoughIs, pMetalIs; uniform vec3 pTint, pLow, pSpan; uniform vec4 pFfront, pFback, pFright, pFleft, pFtop; uniform sampler2D pMap, pNormal, pRough, pSfront, pSback, pSright, pSleft, pStop; varying vec3 pAt, pOut;
 #ifdef P_UV
@@ -110,6 +133,9 @@ void pSide(inout vec4 c, sampler2D t, vec4 fit, vec2 at, float facing) { at = (a
   vec3 pn = normalize(pOut), pw = pow(abs(pn), vec3(5.)); pw /= pw.x + pw.y + pw.z;
   // Glass stays glass.
   float solid = step(.93, diffuseColor.a) * pAmount;
+  #ifdef KIT_COAT_MASK
+    solid *= kitCoatMask;
+  #endif
   #ifdef P_BODY
   if (!paint) solid = 0.; // the bodywork of a vehicle, not its tyres, lights and seats
   #endif

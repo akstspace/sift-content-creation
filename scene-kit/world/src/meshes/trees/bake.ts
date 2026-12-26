@@ -57,7 +57,7 @@ class Print {
     order.sort((a, b) => near[b] - near[a])
     for (const o of order) {
       const q = o * 3, a = idx[q], b = idx[q + 1], c = idx[q + 2], m = mat[a], leaf = m < 63.5
-      if (m > 255.5) continue
+      if (m > 255.5 || m % 1 > .1) continue
       const dx1 = X[b] - X[a], dy1 = Y[b] - Y[a], dx2 = X[c] - X[a], dy2 = Y[c] - Y[a], det = dx1 * dy2 - dx2 * dy1
       if (Math.abs(det) < 0.05) continue
       // The side that faces us
@@ -109,7 +109,8 @@ class Print {
         const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny)) + vb * tilt, L = 1 / Math.hypot((tx += vr * tilt), (ty += vg * tilt), nz); tx *= L; ty *= L
       }
       c[g] = r; c[g + 1] = e; c[g + 2] = b
-      f[g] = tx; f[g + 1] = ty; f[g + 2] = (upper < 9 ? G : G * 0.62) * (tint[o0 + 3] * q + tint[o1 + 3] * s + tint[o2 + 3] * t)
+      // Carry wood as negative sky until resolve, so it can have its own transmission mask.
+      f[g] = tx; f[g + 1] = ty; f[g + 2] = (upper < 9 ? G : -G) * (tint[o0 + 3] * q + tint[o1 + 3] * s + tint[o2 + 3] * t)
     }
   }
 
@@ -117,14 +118,15 @@ class Print {
   save(slot: number, x: number, y: number, fx: number, fy: number) {
     const { tw, th, w, c, f, z } = this, n = tw * th, base = slot * SIDE * SLOT * 4
     // r g b, facet x y, sky, weight
-    const px = new Float32Array(n * 7)
+    const px = new Float32Array(n * 7), leaves = new Uint8Array(n)
     for (let j = 0; j < th; j++) for (let i = 0; i < tw; i++) {
       const o = (j * tw + i) * 7
       for (let b = 0; b < 2; b++) for (let a = 0; a < 2; a++) {
         const s = (j * 2 + b) * w + i * 2 + a
         if (z[s] < -1e8) continue
         const g = s * 3
-        px[o] += c[g]; px[o + 1] += c[g + 1]; px[o + 2] += c[g + 2]; px[o + 3] += f[g]; px[o + 4] += f[g + 1]; px[o + 5] += f[g + 2]; px[o + 6]++
+        if (f[g + 2] >= 0) leaves[o / 7]++
+        px[o] += c[g]; px[o + 1] += c[g + 1]; px[o + 2] += c[g + 2]; px[o + 3] += f[g]; px[o + 4] += f[g + 1]; px[o + 5] += Math.abs(f[g + 2]); px[o + 6]++
       }
     }
     // Empty texels take the colour of the nearest leaves, or mipmaps would mix in black.
@@ -149,10 +151,13 @@ class Print {
     }
     const st = 2
     for (let j = 0; j < th / st; j++) for (let i = 0; i < tw / st; i++) {
-      let a = 0, b = 0, s = 0, k = 0
-      for (let v = 0; v < st; v++) for (let u = 0; u < st; u++) { const o = ((j * st + v) * tw + i * st + u) * 7, g = px[o + 6] ? 1 : 0.01; a += px[o + 3] * g; b += px[o + 4] * g; s += px[o + 5] * g; k += g }
+      let a = 0, b = 0, s = 0, k = 0, green = 0
+      for (let v = 0; v < st; v++) for (let u = 0; u < st; u++) {
+        const index = (j * st + v) * tw + i * st + u, o = index * 7, g = px[o + 6] || .01
+        a += px[o + 3] * g; b += px[o + 4] * g; s += px[o + 5] * g; k += g; green += leaves[index]
+      }
       const q = base + ((fy + j) * SIDE + fx + i) * 4
-      store[q] = enc((a / k) * 0.5 + 0.5); store[q + 1] = enc((b / k) * 0.5 + 0.5); store[q + 2] = enc(s / k); store[q + 3] = 255
+      store[q] = enc((a / k) * 0.5 + 0.5); store[q + 1] = enc((b / k) * 0.5 + 0.5); store[q + 2] = enc(s / k); store[q + 3] = Math.round(255 * green / k)
     }
   }
 }

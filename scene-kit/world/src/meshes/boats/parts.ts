@@ -61,13 +61,31 @@ export function sheet(k: Form, h: Hull, look: Look, t0: number, t1: number, high
   })
   k.both((f) => f.skin(rows, look))
   if (!near) return
-  k.both((f) => { f.tube(rows.map((r) => [r[r.length - 1][0] + 0.005, r[r.length - 1][1] + 0.03, r[r.length - 1][2]] as V3), 0.006, ROPE, 80, 4); for (const i of range(9)) { const r = rows[Math.round((i + 0.5) * n / 9)], p = r[r.length - 1]; f.rod([p[0] + 0.004, p[1] + 0.03, p[2]], [p[0] - 0.05, p[1] - 0.16, p[2] + 0.05], 0.004, ROPE, 4).disc(0.012, CHROME, [p[0] + 0.012, p[1] + 0.03, p[2]], [1, 0, 0], 8, 0.005) } })
+  k.both((f) => {
+    const hem = rows.map((r): V3 => { const [x, y, z] = r[r.length - 1]; return [x + 0.005, y + 0.03, z] })
+    f.tube(hem, 0.006, ROPE, 80, 4)
+    for (const i of range(9)) {
+      const p = hem[Math.round((i + 0.5) * n / 9)], t = p[2] / h.s.length + 0.5
+      f.rod(p, h.point(t, h.at(t, p[1] - 0.19), 0.012), 0.004, ROPE, 4).disc(0.012, CHROME, p, [1, 0, 0], 8, 0.005)
+    }
+  })
 }
 /** Fenders along both sides at these places. */
-export const spread = (k: Form, y0: number, h: Hull, zs: number[], s = 1, look?: Look) => { for (const z of zs) { const t = z / h.s.length + 0.5, p = h.point(t, 1); k.both((f) => fender(f, p[0] + 0.1 * s, y0, z, p[1], look, 0.44 * s, 0.085 * s)) } }
+export const spread = (k: Form, y0: number, h: Hull, zs: number[], s = 1, look?: Look) => { for (const z of zs) { const t = z / h.s.length + 0.5, p = h.point(t, 1); k.both((f) => fender(f, p[0] + 0.1 * s, y0, z, p, look, 0.44 * s, 0.085 * s)) } }
 export function tyres(k: Form, side: Fn | Hull, y: number, zs: number[], r = 0.2, top = y + 0.4) {
   const near = isNear(k), x: Fn = typeof side === 'function' ? side : (z) => { const t = z / side.s.length + 0.5; return side.point(t, side.at(t, y + r * 0.6))[0] }
-  k.both((f) => { for (const z of zs) f.add(new THREE.TorusGeometry(r, r * 0.42, near ? 10 : 4, near ? 22 : 8).rotateY(Math.PI / 2), TYRE, move(x(z) + r * 0.42, y, z)).rod([x(z) + 0.05, y + r, z - 0.03], [x(z) + 0.01, top, z - 0.06], 0.009, ROPE, 5).rod([x(z) + 0.05, y + r, z + 0.03], [x(z) + 0.01, top, z + 0.06], 0.009, ROPE, 5) })
+  const tie = (z: number): V3 => {
+    if (typeof side === 'function') return [side(z) - 0.02, top, z]
+    const t = z / side.s.length + 0.5
+    return side.point(t, side.at(t, top), 0.012)
+  }
+  k.both((f) => {
+    for (const z of zs) {
+      const cx = x(z) + r * 0.42
+      f.add(new THREE.TorusGeometry(r, r * 0.42, near ? 10 : 4, near ? 22 : 8).rotateY(Math.PI / 2), TYRE, move(cx, y, z))
+      for (const d of [-0.06, 0.06]) f.rod([cx, y + r, z + d / 2], tie(z + d), 0.009, ROPE, 5)
+    }
+  })
 }
 /** Stuffed cushion with piping round its edge, lying flat with its middle at the origin of `m`. */
 export function cushion(k: Form, w: number, h: number, d: number, look: Look, m: THREE.Matrix4) {
@@ -79,13 +97,19 @@ export function cushion(k: Form, w: number, h: number, d: number, look: Look, m:
   k.skin([ring.map(([u, v]) => at(u, v, -1)), ring.map(([u, v]) => at(u, v, 1))], look, { closed: true, flip: true })
   k.tube([[-1, -1], [1, -1], [1, 1], [-1, 1]].flatMap(([u, v], i, l) => { const q = l[(i + 1) % 4]; return [0.04, 0.35, 0.65, 0.96].map((e) => at(lerp(u, q[0], e), lerp(v, q[1], e), 1)) }), 0.004, { ...look, color: new THREE.Color(look.color).multiplyScalar(0.72).getHex() }, 32, 4, true)
 }
-/** Deck that is higher in the middle, with dark lines between its planks. */
+/** Crowned deck with dark plank joints. Returns the surface height for fittings and stowed lines. */
 export function deck(k: Form, h: Hull, t0: number, t1: number, look: Look, { crown = 0.04, plank = 0.09, inset = 0.01, lift = 0.012, n = 12, seam = SEAM as Look | null } = {}) {
   const near = isNear(k), ts = steps(t0, t1, near ? n : 4), m = near ? 6 : 2, w = ts.map((t) => Math.max(0.004, h.point(t, 1)[0] - inset)), z = ts.map((t) => h.point(t, 1)[2]), y = (i: number, x: number) => h.s.sheer(ts[i]) + lift + crown * Math.min(1, w[i] * 2) * (1 - (x / w[i]) ** 2)
   k.skin(ts.map((_, i) => steps(-1, 1, m).map((u) => [u * w[i], y(i, u * w[i]), z[i]] as V3)), look)
-  if (!near || !seam) return
+  const height = (x: number, atZ: number) => {
+    const u = Math.max(0, Math.min(1, (atZ - z[0]) / (z[z.length - 1] - z[0]))) * (ts.length - 1)
+    const i = Math.min(ts.length - 2, Math.floor(u)), f = u - i, side = x / lerp(w[i], w[i + 1], f)
+    return lerp(y(i, side * w[i]), y(i + 1, side * w[i + 1]), f)
+  }
+  if (!near || !seam) return height
   const max = Math.max(...w)
   for (let x = plank / 2; x < max - 0.03; x += plank) k.both((f) => f.skin(ts.map((_, i) => { const a = Math.min(w[i], x), b = Math.min(w[i], x + 0.0045); return [[a, y(i, a) + 0.0015, z[i]], [b, y(i, b) + 0.0015, z[i]]] as V3[] }), seam))
+  return height
 }
 /** Dark joints between the planks of a smooth hull. */
 export function joints(k: Form, h: Hull, n: number, { t0 = 0.02, t1 = 1, v0 = 0.3, v1 = 0.96, look = SEAM, wide = 0.0035 } = {}) {

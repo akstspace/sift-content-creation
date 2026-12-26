@@ -14,8 +14,8 @@ export interface Model {
 interface Batch { owner: string; m: Float32Array; c: Float32Array; x: Float32Array; /** 1 where a copy is left out */ off?: Uint8Array; /** 1 behind houses */ hid?: Uint8Array }
 type Drop = (x: number, z: number) => boolean
 interface Kind { id: string; model: Model; batches: Batch[]; meshes: (THREE.InstancedMesh | null)[]; /** Size of one that is not scaled: radius and top */ size: [number, number] }
-/** Looks up what an id is made of: one entry per material. Things with several shapes get `shape` 0, 1, 2... */
-export interface Catalog { shapes(id: string): number; models(id: string, shape: number): Model[] }
+/** One entry per material. Authored props stand alone, without attachments to the map. */
+export interface Catalog { shapes(id: string): number; models(id: string, shape: number, authored?: boolean): Model[] }
 
 const sizeOf = (m: Model): [number, number] => { const g = m.lods[0].geo; if (!g.boundingBox) g.computeBoundingBox(); const b = g.boundingBox!; return [Math.hypot(Math.max(-b.min.x, b.max.x), Math.max(-b.min.z, b.max.z)), b.max.y + (m.y ?? 0)] }
 

@@ -7,7 +7,7 @@ import { coat, vehicleProbe } from '../src/meshes/vehicles/coat'
 import { Sky } from '../src/world/sky'
 import { Mirror } from '../src/world/water'
 import { STEP } from '../src/world/kerbs'
-import { env } from '../src/world/materials'
+import { env, pavement } from '../src/world/materials'
 import { chamfer } from '../src/meshes/vehicles/form'
 
 // The mirror shares the mapped water module; Node has no HTMLImageElement
@@ -69,6 +69,7 @@ it('aims a mirror from the current reflected eye on cold start and across camera
       const eye = camera.getWorldPosition(new THREE.Vector3())
       eye.y = -2 * STEP - eye.y
       expect(cam.position.distanceTo(eye)).toBeLessThan(1e-8)
+      expect(pavement.uStreetDepth.value).toBeNull()
       captured.push(cam.getWorldDirection(new THREE.Vector3()))
     },
   } as unknown as THREE.WebGLRenderer
@@ -76,10 +77,12 @@ it('aims a mirror from the current reflected eye on cold start and across camera
     camera.position.set(x, 6, 8); camera.lookAt(1, .7, -9); camera.rotateZ(.05)
     const ray = camera.getWorldDirection(new THREE.Vector3()); ray.y *= -1
     mirror.update(gl, scene, camera, [])
+    expect(pavement.uStreetDepth.value).toBeInstanceOf(THREE.DepthTexture)
     expect(captured.at(-1)!.distanceTo(ray)).toBeLessThan(1e-8)
   }
   expect(captured).toHaveLength(3)
   mirror.dispose()
+  expect(pavement.uStreetDepth.value).toBeNull()
 })
 
 it('does not capture or enable cube sampling without a ready sky', () => {
@@ -148,4 +151,36 @@ it('keeps the extent of fine set trim and winds every bevel towards the viewer',
       expect(b.sub(a).cross(c.sub(a)).dot(a)).toBeGreaterThan(0)
     }
   }
+})
+
+it('meters overcast separately from wetness, with no accumulated colour or studio power drift', () => {
+  const scene = new THREE.Scene(), sky = new Sky(scene, 1024)
+  const values = () => [sky.sun.intensity, scene.environmentIntensity, ...env.uHorizon.value.toArray(), ...env.uZenith.value.toArray(), ...env.uSunCol.value.toArray()]
+  sky.set(51, 10, true)
+  const studio = values()
+  sky.set(51, 10, false)
+  const clear = values()
+  sky.direct({ overcast:.5 })
+  expect(sky.sun.intensity).toBeCloseTo(clear[0]/4, 6)
+  expect(env.uSunCol.value.r).toBeCloseTo(sky.sun.color.r / 4)
+  sky.direct({ overcast:.5, keyLight:2 })
+  expect(env.uSunCol.value.r).toBeCloseTo(sky.sun.color.r / 2)
+  sky.direct({ overcast:1 })
+  const grey = values()
+  expect(sky.sun.intensity).toBe(0)
+  expect(env.uSunCol.value.toArray()).toEqual([0,0,0])
+  expect(sky.sun.color.r).toBeGreaterThan(0)
+  expect(scene.environmentIntensity).toBeGreaterThan(clear[1])
+  sky.set(51, 10, true); expect(values()).toEqual(studio)
+  sky.set(51, 10, false); expect(values()).toEqual(grey)
+  sky.direct({}); expect(values()).toEqual(clear)
+})
+
+it('defers short film streaming fog without changing the user-controlled atmosphere', () => {
+  const sky = new Sky(new THREE.Scene(), 1024)
+  sky.setRange(120, true)
+  expect(sky.fog.near).toBeGreaterThan(60)
+  expect(env.uFog.value.toArray()).toEqual([sky.fog.near,120])
+  sky.setRange(120)
+  expect(sky.fog.near).toBeCloseTo(21.6)
 })

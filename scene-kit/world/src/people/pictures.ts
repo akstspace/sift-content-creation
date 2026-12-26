@@ -3,6 +3,7 @@ import skinUrl from '../textures/portrait/skin.webp?inline'
 import irisUrl from '../textures/portrait/iris.webp?inline'
 import { PICS } from './shape'
 import { bodyOf, CLOTHES, HEADS, PLAIN } from './wardrobe'
+import { pictureUrl } from '../textures/load'
 
 const files = import.meta.glob('../textures/people/*.webp', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>
 const panels = import.meta.glob('../textures/portrait/detail/*.webp', { eager: true, query: '?inline', import: 'default' }) as Record<string, string>
@@ -12,7 +13,7 @@ const eyelids = import.meta.glob('../textures/portrait/lids/*.webp', { eager: tr
 // individual hairs, eyelashes and nostrils wherever that mask reaches zero.
 async function chart(url: string, image: (url: string) => Promise<HTMLImageElement>) {
   if (typeof createImageBitmap === 'undefined') return image(url)
-  const blob = await (await fetch(url)).blob()
+  const blob = await (await fetch(pictureUrl(url))).blob()
   return createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
 }
 
@@ -231,10 +232,17 @@ const copy = new THREE.ShaderMaterial({
         float side = sign(face.x), across = 320. - abs(face.x);
         if (uEar && across > 89. && across < 132. && face.y > 237. && face.y < 450.) {
           float lobe = smoothstep(328.,399.,face.y);
-          float band = smoothstep(90.,96.,across) * (1.-smoothstep(111.+11.*lobe,119.+12.*lobe,across));
+          float edge = 119. + 12.*lobe;
+          float band = smoothstep(90.,96.,across) * (1.-smoothstep(111.+11.*lobe,edge,across));
           float earPatch = band * smoothstep(237.,262.,face.y) * (1. - smoothstep(428.,449.,face.y));
           vec4 rear = texture2D(map, vec2(320. + side * (230. + .35*(across-90.)),face.y) / uSize);
           vec4 front = texture2D(map, vec2(320. + side * (190. + .44*(across-127.)),face.y) / uSize);
+          if (uCleanJaw) {
+            // Ease the mirrored cheek into the adjacent temple on the same
+            // row. Match skin to skin; retain the sideburn and its dye mask.
+            vec4 temple = textureLod(map,vec2(320. + side*(320. - edge - 3.),face.y)/uSize,1.);
+            front.rgb = mix(front.rgb,temple.rgb,.62*smoothstep(.22,.45,min(front.a,temple.a)));
+          }
           if (uHelmet) {
             // End sideburns at the cheek. Below the lobule, continue the neck
             // from behind the ear, keeping the texture frequency unchanged.
@@ -243,6 +251,13 @@ const copy = new THREE.ShaderMaterial({
             front = mix(front, nape, neck);
           }
           t = mix(t, mix(rear,front,smoothstep(98.-6.*lobe,116.-7.*lobe,across)),earPatch);
+        } else if (uEar && !uHelmet && px.x < 80. && px.y >= 544.) {
+          // Only the perimeter of the separate ear island catches stray scalp
+          // pixels. Ease it towards this face's temple, leaving the bowl intact.
+          float rim = smoothstep(.76,1.04,length((px-vec2(40.,592.))/vec2(31.,39.)));
+          vec4 temple = textureLod(map,vec2(164.,310.)/uSize,3.);
+          float fringe = 1. - smoothstep(.15,.43,t.a);
+          t.rgb = mix(t.rgb,temple.rgb*vec3(.99,.96,.94),rim*(.34+.5*fringe)*smoothstep(.25,.45,temple.a));
         }
         if (uTail && px.y >= 544. && px.x > 88.) {
           // The ponytail occupies its own horizontal strip. Give the strands

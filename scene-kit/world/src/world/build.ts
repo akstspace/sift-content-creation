@@ -14,7 +14,7 @@ import { upkeepAt } from './upkeep'
 import { revealOf } from './plot'
 import type { Plot, PlotWall } from './plot'
 import { buildRoof, planRoof } from './roofs'
-import { buildShore, type Edge } from './shore'
+import { buildShore, shoreStyle, waterEdge, type Edge } from './shore'
 import {
   CELLS, Cell, FacadeBuilder, FlatBuilder, Kind, NO_BAYS, Raster, SegGrid, Skin, SolidBuilder, cleanRing, clipLine, clipRing, inPoly, orientedBox,
   reverseRing, rgb, ringArea, segDist, shade, type RGB, type Ring, SQUARES
@@ -505,7 +505,11 @@ function build(t: ParsedTile, sx: number, sy: number, { unit, lat, iso, country,
     }
     buildRoof(fac, plot, top)
     if (min === 0 && eaves > 2.2) for (const e of edges) if (!e.skip && e.l > 0.3) sight.push(e.ax, e.az, e.bx, e.bz, eaves - 0.15)
-    if (min === 0) for (const e of walls) if (e.street < 30) fronts.push({ ...e, green: hood === 'villa' || (hood === 'row' && rand(60) < (PLANTED[country.code] ?? 0.5)), door: e === main })
+    if (min === 0) for (const e of walls) if (e.street < 30) {
+      const planted = hood === 'villa' || (hood === 'row' && rand(60) < (PLANTED[country.code] ?? .5))
+      const shopPlants = hood === 'old' && e === main && e.l < 18 && rand(61) < (country.region === 'kansai' ? .68 : .27)
+      fronts.push({ ...e, green: planted || shopPlants, door: e === main })
+    }
 
     if (min < 2.2) solidRings.push(rings)
 
@@ -578,7 +582,7 @@ function build(t: ParsedTile, sx: number, sy: number, { unit, lat, iso, country,
     water.poly(clipped, [0, 0, 0], Kind.Plain)
     for (const r of clipped) pools.push(new Float32Array(r))
     const extent = Math.abs(ringArea(w.rings[0])), across = (2 * extent) / ringLength(w.rings[0]), cls = String(w.src.p.class)
-    if (extent > widest) { widest = extent; wet = cls === 'ocean' || cls === 'dock' ? 'harbour' : cls === 'river' ? (across < 28 ? 'canal' : 'river') : 'pond' }
+    if (extent > widest) { widest = extent; wet = cls === 'ocean' || cls === 'dock' ? 'harbour' : cls === 'canal' ? 'canal' : cls === 'river' ? (across < 28 ? 'canal' : 'river') : 'pond' }
     for (const r of clipped) {
       const out = ringArea(r) > 0 ? 1 : -1
       for (let i = 0; i < r.length; i += 2) {
@@ -586,15 +590,15 @@ function build(t: ParsedTile, sx: number, sy: number, { unit, lat, iso, country,
         const ax = r[i], az = r[i + 1], bx = r[j], bz = r[j + 1]
         const l = Math.hypot(bx - ax, bz - az)
         if (l < 0.05) continue
-        const s = r === clipped[0] ? out : -out
-        const nx = ((bz - az) / l) * s, nz = (-(bx - ax) / l) * s
-        const mx = (ax + bx) / 2 + nx * 0.6, mz = (az + bz) / 2 + nz * 0.6
+        const e = waterEdge(ax, az, bx, bz, r === clipped[0] ? out : -out)
+        // Test the dry side for an adjoining polygon. Geometry and berths
+        // use the opposite direction, from the coping into the water.
+        const mx = (ax + bx) / 2 - e.nx * 0.6, mz = (az + bz) / 2 - e.nz * 0.6
         // No wall along the chunk border or where two water areas touch.
         const edge = (a: number, b: number, v: number) => Math.abs(a - v) < 0.01 && Math.abs(b - v) < 0.01
         if (edge(ax, bx, 0) || edge(ax, bx, size) || edge(az, bz, 0) || edge(az, bz, size) || inWater(mx, mz)) continue
-        const e = { ax, az, bx, bz, nx, nz }
         // Ponds and lakes away from any paving keep a natural bank.
-        if (nearRoad(mx, mz, 7) || insideBuilding(mx - nx * 6, mz - nz * 6)) edgeList.push(e)
+        if (nearRoad(mx, mz, 7) || insideBuilding(mx - e.nx * 6, mz - e.nz * 6)) edgeList.push(e)
         else bankList.push(e)
       }
     }
@@ -749,6 +753,7 @@ function build(t: ParsedTile, sx: number, sy: number, { unit, lat, iso, country,
 
   /* --- bridge edges: a deck skirt over the water and a railing on top --- */
   const RAIL = rgb(0x2f4038)
+  const shore = shoreStyle(iso), spans: Edge[] = []
   const deck = t.bridges.filter((b) => inChunk(b.box, PAD)).map((b) => b.rings.map(M))
   const onDeck = (x: number, z: number, self: Ring[] | null) => deck.some((d) => d !== self && inPoly(d, x, z)) || nearRoad(x, z, -0.35)
   const edgeRun = (ax: number, az: number, bx: number, bz: number, nx: number, nz: number, self: Ring[] | null) => {
@@ -758,8 +763,9 @@ function build(t: ParsedTile, sx: number, sy: number, { unit, lat, iso, country,
       const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2
       if (mx < 0 || mz < 0 || mx >= size || mz >= size) continue
       if (!inWater(mx + nx * 0.7, mz + nz * 0.7) || onDeck(mx + nx * 0.7, mz + nz * 0.7, self)) continue
-      misc.wall(x0, z0, x1, z1, -0.62, 0, rgb(0x8a7f72))
-      misc.railing(x0 - nx * 0.12, z0 - nz * 0.12, x1 - nx * 0.12, z1 - nz * 0.12, 1.02, RAIL)
+      if (l / n < 1.2) misc.wall(x0, z0, x1, z1, -0.62, 0, rgb(0x8a7f72))
+      else spans.push({ ax:x0, az:z0, bx:x1, bz:z1, nx, nz })
+      if (!shore.parapet || l / n < 1.2) misc.railing(x0 - nx * 0.12, z0 - nz * 0.12, x1 - nx * 0.12, z1 - nz * 0.12, 1.02, RAIL)
     }
   }
   for (const d of deck) for (const r of d) {
@@ -940,7 +946,9 @@ function build(t: ParsedTile, sx: number, sy: number, { unit, lat, iso, country,
   return {
     size, apron: apron.done(), cover: cover.done(), water: water.done(), walk: walk.done(), road: road.done(), marks: marks.done(), low: low.done(), lowMarks: lowMarks.done(), kerbs: kerbs.done(), litter: ground,
     misc: misc.solid(), buildings: fac.facades(), small: work, walls: new Float32Array(sight), buildingCount: mine.length,
-    placed: [...placed, ...things.done(), ...maybe.done(true)], quay: buildShore(edgeList, { seed: hash(t.tx * 4 + sx, t.ty * 4 + sy), natural: false, inWater, covered }), bank: buildShore(bankList, { seed: hash(t.tx * 4 + sx, t.ty * 4 + sy, 2), natural: true, inWater, covered }),
+    placed: [...placed, ...things.done(), ...maybe.done(true)],
+    quay: buildShore(edgeList, { seed: hash(t.tx * 4 + sx, t.ty * 4 + sy), natural: false, inWater, covered, spans, ...shore }),
+    bank: buildShore(bankList, { seed: hash(t.tx * 4 + sx, t.ty * 4 + sy, 2), natural: true, inWater, covered, ...shore }),
     pools, wet, signs, segs: new Float32Array(segs), nameSegs: new Float32Array(nameSegs), names, cells: cells.d,
   }
 }

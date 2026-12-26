@@ -57,7 +57,7 @@ export function animalFace(T, meshes, id) {
 
   // Sculpt both tapered nasal cavities directly into one leather surface.
   // The back half sinks into the coat; the cavity floors stay ahead of it.
-  const vertices = [], normals = [], colors = [], indices = [], closed = []
+  const vertices = [], normals = [], colors = [], indices = [], closed = [], roughness = []
   const [nh,w,h,d,leather] = nose
   const tip = surface(V(0,mouth[0],nh), forward).point
   const bovine = id === 'cow-spotted', zebra = id === 'zebra', llama = id === 'llama'
@@ -117,6 +117,7 @@ export function animalFace(T, meshes, id) {
     }
     tint.lerp(shadow,Math.min(1,hole*1.21))
     colors.push(...tint.toArray())
+    roughness.push(.38 + .29 * hole)
   }
   pad.computeVertexNormals()
   vertices.push(...p.array); closed.push(...p.array)
@@ -173,6 +174,7 @@ export function animalFace(T, meshes, id) {
         if (j === 3 || j === 15 || j === 16) colour = 0x140f10
         if (fullLids && j === 17) colour = pug ? 0x694736 : 0x514342
         colors.push(...new T.Color(colour).toArray())
+        roughness.push(j > 3 && j < 15 ? .17 : .69)
         const a = start + i*rows + j
         if (i+1 < columns && j+1 < rows) indices.push(a,a+rows,a+1,a+1,a+rows,a+rows+1)
       }
@@ -187,8 +189,18 @@ export function animalFace(T, meshes, id) {
   g.morphAttributes.position = [blink]
   g.setAttribute('normal',new T.Float32BufferAttribute(normals,3))
   g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  g.setAttribute('faceRoughness',new T.Float32BufferAttribute(roughness,1))
   g.setIndex(indices)
   const face = new T.Mesh(g,new T.MeshStandardMaterial({ vertexColors:true, roughness:.89, metalness:0 }))
+  face.material.onBeforeCompile = shader => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float faceRoughness; varying float vFaceRough;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFaceRough = faceRoughness;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vFaceRough;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vFaceRough;')
+  }
+  face.material.customProgramCacheKey = () => 'animal-eye-and-muzzle'
   face.name = `${id}-face`
   face.castShadow = face.receiveShadow = true
   face.frustumCulled = false
@@ -215,6 +227,8 @@ function markings(T, material, id, socketCentre) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\ncoatBind = vec3(position.xy,-position.z);')
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
+        #define KIT_COAT_MASK
+        float kitCoatMask = 1.;
         varying vec3 coatBind;
         uniform vec3 socketCentre;
         uniform vec4 jawFit;
@@ -260,6 +274,14 @@ function markings(T, material, id, socketCentre) {
         // A feathered socket remains on the coat as the lids close.
         vec3 socketOffset = (q-socketCentre)/rad;
         float socketDist = length(socketOffset*vec3(0.88,0.88,1.4));
+        // The small runtime rigs share broad material slots between coat,
+        // legs and head. Bound hair by anatomy, in unposed source units.
+        kitCoatMask = smoothstep(.8, 1.24, socketDist);
+        ${['cow-spotted','llama','zebra','sheep'].includes(id) ? `
+          float hoof = 1. - smoothstep(.13, .31, q.z);
+          kitCoatMask *= 1. - hoof;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.047,.036,.028), hoof * .65);` : ''}
+        ${id === 'dog-pug' ? 'kitCoatMask *= 1. - smoothstep(1.71, 1.89, q.y) * (1. - smoothstep(.14, .26, length(q.xz - vec2(0.,2.15))));' : ''}
         diffuseColor.rgb *= 0.47+0.53*smoothstep(0.64,1.47,socketDist);
         if (q.y > jawFit.x - rad && abs(q.z-jawFit.y) < 2.0*rad) {
           float t = clamp(atan(q.x, q.y-jawFit.x)/1.62,0.0,1.0);
@@ -279,6 +301,9 @@ function markings(T, material, id, socketCentre) {
           (1.0-smoothstep(0.52,1.35,length(localEar)/max(earSize.x,earSize.y)));
         diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.21,0.079,0.063),0.38*hollow);
       }`)
+      .replace('#include <normal_fragment_begin>', `
+        roughnessFactor = mix(.55, roughnessFactor, kitCoatMask);
+        #include <normal_fragment_begin>`)
   }
 }
 

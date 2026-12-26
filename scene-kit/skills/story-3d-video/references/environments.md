@@ -72,13 +72,31 @@ For a plain surface start with `S.structure(blocks, {finish:'satin'})`. Choose `
 
 ## Exterior pass
 
-1. Lay a continuous ground slab beneath all visible feet. For an original square start with a 12 m path, posts 3 m apart and a 3 m canopy. Give the path a curb or border. Put drains and seams where rain would collect. A studio slab has no built-in wet-road reflection; `wetness` drives the mapped street materials. Use the actual street mode for moving puddle reflections.
+1. Lay a continuous ground slab beneath all visible feet. For an original square start with a 12 m path, posts 3 m apart and a 3 m canopy. Give the path a curb or border. Put drains and seams where rain would collect. `wetness` affects the materials of catalog objects on any set. Mapped streets also reflect the scene on wet lanes and raised paving. For standing water on a studio floor add `S.planar` at the level of the water and vary the heights of the slabs by a few millimetres.
 2. Build three depths: a near reveal such as a column, the subject and route in the middle, and a distant line of roofs or vegetation to conceal the slab edge. Test sideways travel to see parallax. Include all shadow casters within the shot range. Studio background colour is uniform; add geometry at the horizon.
 3. Space trees irregularly using fixed positions or a seeded sequence. Vary their size, orientation and species, cluster smaller plants near shelter and keep trunks out of the walking path. Avoid one obvious repeated silhouette. Match `wind`, `month` and sun angle between cameras. Trees animate internally; a static prop needs its own motion.
 4. Set `range` in metres (minimum 60 for the short film range) beyond the farthest visible dressing. Check far clipping in moving shots. Compare wide and low-angle frames for floating wheels, grass intersecting stone and repeating patterns. Use `S.shoot` with vertical FOV around 35–45° to inspect, then choose a lens for the story.
 5. Scenery built with `S.structure` is visual. The actors cannot automatically discover stairs, slopes or obstacles on it. Choreograph routes explicitly and set `actor.up` for raised platforms. Test both soles at transitions. Keep the walking surface level when precise contact is important.
 
+### Dusk and night exteriors
+
+Start at the location's actual latitude. `hour` is local solar time; the same hour can give quite different twilight in Amsterdam and Bengaluru. Use the [five-light comparison](shot-review.md#comparing-world-builds) with a fixed camera. Keep the agreed grade and exposure for a repeat render. For a new night shot, compare the sky, the darkest shopfront, a face under a lamp and the width of wet highlights separately.
+
+- Start with a low camera and choose one bright fixture as the visual anchor. The stage lights catalog lamps automatically. Look for an existing pool of light before adding `S.light()` at the same spot. Double lighting washes the texture off walls and bark.
+- Auto exposure can lift a street with bright shop windows too far. For an original setup, bracket fixed gain with `exposure: .55`, `.8` and `1.1`. Compare the first frame after each cut. Keep the lowest gain that retains needed detail in the shadows. Add a local light to the subject if only the face is lost.
+- For a transition, advance `S.hour` smoothly, keep one exposure through the move and check consecutive frames as the street lights come on. Avoid raising bloom to fill dark doorways. A display window needs a lit interior and a darker frame.
+- Vary `wetness` independently of `effects.waterRain`. Test the reflection at a grazing angle and again on the reverse. To hold the surface for a lighting study use `effects.waveSpeed: 0`; use `waveStrength: 0` to remove swell. Moving the camera still changes reflections.
+
 ## Texture loop
+
+For interiors and courtyards, start with these 1248 × 1248 colour, normal and roughness maps. Leave `size` out to use the catalog scale. Each uses an original generated colour tile with relief and roughness estimated from the surface detail. Inspect grazing views for false relief around stains and knots.
+
+| Material | Metres per repeat | Placement |
+| --- | ---: | --- |
+| `tex:oak-board` | 1.6 | Warm floorboards with staggered ends. Use a single slab across a room. |
+| `tex:old-cedar` | 1.1 | Vertical grain for beams, doors and screens. Model gaps between slats. |
+| `tex:aged-lime` | 2 | Trowelled plaster on walls. Add a separate stone base at the waterline. |
+| `tex:flagstone` | 2.4 | Pale limestone paving. Use separate geometry for a step or broken edge. |
 
 Search `kit search wood --materials` first. For a new finish, use an available image-generation tool or an owned photograph. Keep provider commands and credentials outside the film. Ask for one surface per image. Example prompt:
 

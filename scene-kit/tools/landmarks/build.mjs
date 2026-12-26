@@ -141,7 +141,7 @@ export class Build {
   /** What one cannot walk through: rectangles [x, z, width, depth, degrees] or [x, z, radius] */
   blocks(...list) { this.solid.push(...list); return this }
 
-  /** Writes one GLB with its pictures inside. Returns size in metres and the number of triangles. */
+  /** Export for external tools, or return exactly the same bytes in memory. */
   write(file, title) {
     const bin = [], views = [], acc = [], mats = [], prims = [], images = [], textures = [], seen = new Map(); let len = 0, tris = 0
     const put = (buf, target, stride) => { const b = Buffer.from(buf.buffer ?? buf, buf.byteOffset ?? 0, buf.byteLength ?? buf.length), pad = (4 - (b.length % 4)) % 4; views.push({ buffer: 0, byteOffset: len, byteLength: b.length, ...(target && { target }), ...(stride && { byteStride: stride }) }); bin.push(b, Buffer.alloc(pad)); len += b.length + pad; return views.length - 1 }
@@ -163,8 +163,9 @@ export class Build {
     const json = { asset: { version: '2.0', generator: 'scene-kit' }, extensionsUsed: ['KHR_mesh_quantization'], extensionsRequired: ['KHR_mesh_quantization'], scene: 0, scenes: [{ nodes: [0] }], nodes: [{ name: title, mesh: 0 }], meshes: [{ name: title, primitives: prims }], materials: mats, accessors: acc, bufferViews: views, buffers: [{ byteLength: len }], ...(images.length && { images, textures, samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 10497, wrapT: 10497 }] }) }
     let j = Buffer.from(JSON.stringify(json)); j = Buffer.concat([j, Buffer.alloc((4 - (j.length % 4)) % 4, 32)])
     const head = Buffer.alloc(20), mid = Buffer.alloc(8), all = Buffer.concat(bin); head.write('glTF', 0); head.writeUInt32LE(2, 4); head.writeUInt32LE(28 + j.length + all.length, 8); head.writeUInt32LE(j.length, 12); head.write('JSON', 16); mid.writeUInt32LE(all.length, 0); mid.write('BIN\0', 4)
-    writeFileSync(file, Buffer.concat([head, j, mid, all]))
-    return { size: hi.map((v, i) => Math.round((v - lo[i]) * 100) / 100), middle: [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2].map((v) => Math.round(v * 100) / 100), triangles: tris, bytes: 28 + j.length + all.length }
+    const data = Buffer.concat([head, j, mid, all])
+    if (file) writeFileSync(file, data)
+    return { data, size: hi.map((v, i) => Math.round((v - lo[i]) * 100) / 100), middle: [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2].map((v) => Math.round(v * 100) / 100), triangles: tris, bytes: data.length }
   }
 }
 const EDGES = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]]

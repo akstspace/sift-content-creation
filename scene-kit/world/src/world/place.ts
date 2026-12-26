@@ -2,6 +2,7 @@ import { BOAT_SIZE, STREET_ROOM, type BoatId, type StreetId, type StreetSpot, ty
 import { habitsOf } from './looks/habits'
 import type { Country, Pick } from './looks/types'
 import { CELLS, Cell, type Raster } from './shapes'
+import { waterEdge, type Edge } from './shore'
 import { Cls, type Placed } from './types'
 import { streetLuck, type Upkeep } from './upkeep'
 
@@ -33,7 +34,7 @@ export interface Front { ax: number; az: number; bx: number; bz: number; nx: num
 export interface PlaceInput {
   size: number; country: Country; left: boolean
   lanes: Lane[]
-  /** Quay edges with the direction towards the water */ edges: { ax: number; az: number; bx: number; bz: number; nx: number; nz: number }[]
+  /** Quay edges with the direction towards the water */ edges: Edge[]
   /** Street-facing walls */ fronts: Front[]
   spots: Spot[]
   cells: Raster
@@ -52,13 +53,61 @@ export interface PlaceInput {
 const TIES: [off: number, y: number, r: number][] = [[1.05, 9.18, 0.008], [0.42, 9.18, 0.008], [-0.42, 9.18, 0.008], [-1.05, 9.18, 0.008], [0.62, 8.18, 0.009], [-0.62, 8.18, 0.009], [-0.17, 6.53, 0.022], [-0.17, 6.22, 0.017]]
 
 /** Join edges that carry on in almost the same direction, so that a long boat finds a long quay. */
-function straight(edges: PlaceInput['edges']) {
-  const out: PlaceInput['edges'] = []
-  for (const e of edges) {
-    const l = out[out.length - 1]
-    if (l && l.nx * e.nx + l.nz * e.nz > 0.995 && Math.hypot(l.bx - e.ax, l.bz - e.az) < 0.1) { l.bx = e.bx; l.bz = e.bz } else out.push({ ...e })
+function straight(edges: Edge[]) {
+  const out: Edge[] = []
+  for (let i = 0; i < edges.length;) {
+    const start = i, a = edges[i++], dx = a.bx - a.ax, dz = a.bz - a.az
+    const winding = dx * a.nz - dz * a.nx > 0 ? 1 : -1
+    let run = a
+    join: while (i < edges.length) {
+      const e = edges[i]
+      if (a.nx * e.nx + a.nz * e.nz <= 0.995 || Math.hypot(run.bx - e.ax, run.bz - e.az) >= 0.1) break
+      if (dx * (e.bx - e.ax) + dz * (e.bz - e.az) <= 0) break
+      // Use the chord's own normal. Even a shallow bend can consume the
+      // 35 cm gap between hull and quay, or leave the lines short of land.
+      const chord = waterEdge(a.ax, a.az, e.bx, e.bz, winding)
+      for (let j = start; j < i; j++) {
+        const p = edges[j], q = edges[j + 1]
+        if (Math.abs((p.bx - a.ax) * chord.nx + (p.bz - a.az) * chord.nz) > 0.15
+          || Math.abs((q.ax - a.ax) * chord.nx + (q.az - a.az) * chord.nz) > 0.15) break join
+      }
+      run = chord
+      i++
+    }
+    out.push(run)
   }
   return out
+}
+
+interface Berth { x: number; z: number; ux: number; uz: number; halfLength: number; halfWidth: number }
+
+/** Two hulls overlap only if their projections overlap on both boats' axes. */
+function overlap(a: Berth, b: Berth) {
+  const dx = a.x - b.x, dz = a.z - b.z
+  const c = Math.abs(a.ux * b.ux + a.uz * b.uz), s = Math.abs(a.ux * b.uz - a.uz * b.ux)
+  return Math.abs(dx * a.ux + dz * a.uz) < a.halfLength + c * b.halfLength + s * b.halfWidth
+    && Math.abs(dz * a.ux - dx * a.uz) < a.halfWidth + s * b.halfLength + c * b.halfWidth
+    && Math.abs(dx * b.ux + dz * b.uz) < b.halfLength + c * a.halfLength + s * a.halfWidth
+    && Math.abs(dz * b.ux - dx * b.uz) < b.halfWidth + s * a.halfLength + c * a.halfWidth
+}
+
+/** Check the whole hull and one more beam towards open water, in raster units. */
+function afloat(cells: Raster, k: number, hull: Berth, edge: Edge) {
+  const { ux, uz, halfLength, halfWidth } = hull
+  const x = (hull.x + edge.nx * halfWidth) * k, z = (hull.z + edge.nz * halfWidth) * k
+  const l = halfLength * k, w = 2 * halfWidth * k, a = Math.abs(ux), b = Math.abs(uz)
+  const rx = a * l + b * w, rz = b * l + a * w
+  const x0 = Math.floor(x - rx), x1 = Math.ceil(x + rx), z0 = Math.floor(z - rz), z1 = Math.ceil(z + rz)
+  if (x0 < 0 || z0 < 0 || x1 > CELLS || z1 > CELLS) return false
+  // The bounding box covers the raster axes. On the boat's axes each cell
+  // extends half a projected cell beyond its centre, including at the quay.
+  const pad = (a + b) / 2
+  for (let j = z0; j < z1; j++) for (let i = x0; i < x1; i++) {
+    if ((cells.d[j * CELLS + i] & 7) === Cell.Water) continue
+    const dx = i + 0.5 - x, dz = j + 0.5 - z
+    if (Math.abs(dx * ux + dz * uz) < l + pad && Math.abs(dz * ux - dx * uz) < w + pad) return false
+  }
+  return true
 }
 
 /** Fill the street: parked vehicles, bicycles, boats, and guesses for lamps and trees until surveyed ones arrive. */
@@ -69,10 +118,10 @@ export function furnish(p: PlaceInput) {
   /** Walls as they were before anything was parked in front of them */
   const before = cells.d.slice(), houses = (x: number, z: number) => x < 0 || z < 0 || x >= size || z >= size || (before[Math.floor(z * k) * CELLS + Math.floor(x * k)] & 7) === Cell.Solid
   /** Is a rectangle free of walls and water? */
-  const free = (x: number, z: number, ux: number, uz: number, l: number, w: number, water = false) => {
+  const free = (x: number, z: number, ux: number, uz: number, l: number, w: number) => {
     for (let a = -l / 2; a <= l / 2 + 0.01; a += l / 6) for (const b of [-w / 2, 0, w / 2]) {
       const c = at(x + ux * a - uz * b, z + uz * a + ux * b)
-      if (water ? c !== Cell.Water : c === Cell.Solid || c === Cell.Water) return false
+      if (c === Cell.Solid || c === Cell.Water) return false
     }
     return true
   }
@@ -161,16 +210,25 @@ export function furnish(p: PlaceInput) {
   }
 
   /* boats along quays: moored with the quay on their right, which is where their lines run */
+  const berths: Berth[] = []
   if (street.boats) for (const e of straight(p.edges)) {
     const l = Math.hypot(e.bx - e.ax, e.bz - e.az)
     if (l < 6) continue
-    const ux = (e.bx - e.ax) / l, uz = (e.bz - e.az) / l, dir = -uz * -e.nx + ux * -e.nz > 0 ? 1 : -1
+    const ux = (e.bx - e.ax) / l, uz = (e.bz - e.az) / l, dir = uz * e.nx - ux * e.nz > 0 ? 1 : -1
     for (let s = 2; ; ) {
-      const cx = e.ax + ux * s, cz = e.az + uz * s, id: BoatId = choose(street.boats, H(cx, cz, 2)), [long, wide] = BOAT_SIZE[id], mid = s + long / 2 + 0.6
-      if (s + long + 1.2 > l) break
+      const cx = e.ax + ux * s, cz = e.az + uz * s
+      // A long barge drawn for a short frontage used to leave the entire
+      // quay bare, even where a smaller launch would fit.
+      const fits = street.boats.filter(([id]) => s + BOAT_SIZE[id][0] + 1.2 <= l)
+      if (!fits.length) break
+      const id: BoatId = choose(fits, H(cx, cz, 2)), [long, wide] = BOAT_SIZE[id], mid = s + long / 2 + 0.6
       const off = wide / 2 + 0.35, x = e.ax + ux * mid + e.nx * off, z = e.az + uz * mid + e.nz * off
-      // Room for the boat itself and for others to pass
-      if (H(cx, cz, 1) < 0.5 && free(x + e.nx * wide * 0.6, z + e.nz * wide * 0.6, ux, uz, long, wide * 1.8, true)) sure.add(id, x, z, yaw(ux * dir, uz * dir), 1, H(cx, cz, 4))
+      // Passing space can be shared. Reserve only the hull and leave the water raster intact.
+      const hull = { x, z, ux, uz, halfLength: long / 2, halfWidth: wide / 2 }
+      if (H(cx, cz, 1) < (p.country.code === 'nl' ? .74 : .5) && !berths.some((b) => overlap(hull, b)) && afloat(cells, k, hull, e)) {
+        berths.push(hull)
+        sure.add(id, x, z, yaw(ux * dir, uz * dir), 1, H(cx, cz, 4))
+      }
       s += long + 2 + H(cx, cz, 5) * 9
     }
   }
@@ -296,21 +354,40 @@ export function furnish(p: PlaceInput) {
     })
   }
 
+  // Where cars, walls or water leave only a narrow pavement the usual
+  // setback would put a tree in the canal or through a front door. Test a
+  // smaller tree pit nearer the kerb, preserving clear walking space.
+  const pits: [number,number][] = []
+  const planted = (x:number,z:number,r:number) => pits.some(([a,b]) => (x-a)**2 + (z-b)**2 < r*r)
+  const lamps: [number,number][] = []
+  const lit = (x:number,z:number,r:number) => lamps.some(([a,b]) => (x-a)**2 + (z-b)**2 < r*r)
   /* kerbside: local objects, and lamps and trees where nobody has surveyed them yet */
   for (const l of p.lanes) {
     if (!l.side || l.cls > Cls.Minor) continue
-    const green = hash(l.key, 7) < (l.cls === Cls.Minor ? 0.42 : 0.62), kind: TreeId = choose(street.trees, hash(l.key, 9))
+    const riverside = p.country.code === 'nl' && p.edges.length && p.edges.some(e => near2(l.pts,(e.ax+e.bx)/2,(e.az+e.bz)/2) < 100)
+    const green = riverside || hash(l.key, 7) < (l.cls === Cls.Minor ? 0.42 : 0.62), kind: TreeId = choose(street.trees, hash(l.key, 9))
     let flip = 1
-    along(l.pts, 27, 9, (x, z, ux, uz) => {
+    along(l.pts, riverside ? 16 : l.built ? 22 : 27, 9, (x, z, ux, uz) => {
       flip = -flip
       // Behind the parking bays where there are any
       const w = l.bare ? wallAt(x, z, -uz * flip, ux * flip, 1.6, 6.5) : 0, near = w ? w - 0.4 : l.w / 2 + 0.5, o = inRoad(x - uz * near * flip, z + ux * near * flip) ? l.w / 2 + 2.45 : near, px = x - uz * o * flip, pz = z + ux * o * flip
-      if (free(px, pz, ux, uz, 0.6, 0.5) && !inTheWay(px, pz, 0.25)) guess.add(choose(street.lamp, hash(l.key, 11)), px, pz, yaw(uz * flip, -ux * flip))
+      if (free(px, pz, ux, uz, 0.6, 0.5) && !inRoad(px,pz) && !inTheWay(px, pz, 0.25) && !lit(px,pz,9) && !planted(px,pz,1.8)) {
+        guess.add(choose(street.lamp, hash(l.key, 11)), px, pz, yaw(uz * flip, -ux * flip))
+        lamps.push([px,pz])
+      }
     })
     if (green && !l.bridge) for (const s of [1, -1]) along(l.pts, 9.5, 6 + s, (x, z, ux, uz) => {
-      const o = l.w / 2 + 2.75, px = x - uz * o * s, pz = z + ux * o * s
-      if (p.nearJunction(x, z, 8) || !free(px, pz, ux, uz, 2.4, 2.4) || inTheWay(px, pz, 0.6) || H(px, pz, 2) < 0.16) return
-      guess.add(`tree:${kind}`, px, pz, H(px, pz, 3) * 6.28, 0.72 + H(px, pz, 4) * 0.42, H(px, pz, 5))
+      if (p.nearJunction(x, z, 8)) return
+      for (const offset of l.bare ? [2.75] : [2.75, .83]) {
+        const o = l.w / 2 + offset, px = x - uz * o * s, pz = z + ux * o * s
+        const small = offset < 1
+        if (inRoad(px,pz) || inTheWay(px,pz,.6) || planted(px,pz,5.5) || lit(px,pz,1.8)) continue
+        if (!free(px, pz, ux, uz, 2.4, small ? 1.2 : 2.4)) continue
+        if (small && !free(px - uz * s * 1.25, pz + ux * s * 1.25, ux, uz, 1.6, 1.05)) continue
+        if (H(px,pz,2) < .16) return
+        guess.add(`tree:${kind}`, px, pz, H(px,pz,3) * 6.28, (small ? .64 : .72) + H(px,pz,4) * (small ? .23 : .42), H(px,pz,5))
+        pits.push([px,pz]); return
+      }
     })
     if (l.built) for (const s of [1, -1]) along(l.pts, 23, 14 + s * 4, (x, z, ux, uz) => {
       const edge = l.w / 2 + (l.bare ? 0.35 : l.side - 0.35), o = inRoad(x - uz * edge * s, z + ux * edge * s) ? l.w / 2 + 2.6 : edge, px = x - uz * o * s, pz = z + ux * o * s, r = H(px, pz, 6)
@@ -323,6 +400,18 @@ export function furnish(p: PlaceInput) {
       if (seat.solid) block(seat.x, seat.z, ux, uz, seat.long * 0.9, seat.deep * 0.8)
     })
     if (l.built && l.cls >= Cls.Tertiary) rubbish(l)
+  }
+
+  // Historic quays often have their own lanterns on the waterside of the
+  // footpath. Check the inland pavement independently of the lane centre.
+  if (p.country.code === 'nl' && p.lanes.length) for (const e of straight(p.edges)) {
+    along([e.ax,e.az,e.bx,e.bz], 19, 6, (x,z,ux,uz) => {
+      const px = x - e.nx * .81, pz = z - e.nz * .81
+      if (lit(px,pz,9) || planted(px,pz,1.8) || p.nearJunction(px,pz,4) || inRoad(px,pz) || inTheWay(px,pz,.4)) return
+      if (!free(px,pz,ux,uz,.9,.75) || !p.lanes.some(l=>l.built && near2(l.pts,px,pz) < 144)) return
+      guess.add('lamp-classic',px,pz,yaw(-e.nx,-e.nz))
+      lamps.push([px,pz])
+    })
   }
 
   /* street names, one sign at a crossing */

@@ -56,9 +56,16 @@ export function litter({ size, country, lanes, cells, trees, upkeep, busy, heaps
   /** Put it on whichever level is there; nothing on grass, water or under walls. */
   const lay = (d: Decal, x: number, z: number, ux: number, uz: number, w: number, h: number, only?: boolean) => {
     const c = cell(x, z)
-    if (c < 0 || (c & 7) === Cell.Water || (c & 7) === Cell.Grass) return
+    if (c < 0 || (c & 7) !== Cell.Open) return
     const down = (c & Cell.Low) > 0
     if (only === undefined || only === down) (down ? low : flat).put(d, x, z, ux, uz, w, h)
+  }
+  /** Follow the kerb, with the raised side in the direction (-uz, ux). */
+  const drift = (x: number, z: number, ux: number, uz: number) => {
+    if (cell(x - uz * 0.65, z + ux * 0.65) & Cell.Low) return
+    const turn = (H(x, z, 90) - 0.5) * 0.55, flip = H(x, z, 91) < 0.5 ? 1 : -1
+    const c = Math.cos(turn) * flip, s = Math.sin(turn) * flip, w = 0.68 + H(x, z, 92) * 0.38
+    lay('sweepings', x, z, ux * c - uz * s, uz * c + ux * s, w, w * (0.72 + H(x, z, 93) * 0.26), true)
   }
   const along = (pts: number[], step: number, from: number, fn: (x: number, z: number, ux: number, uz: number) => void) => {
     let next = from, d = 0
@@ -80,8 +87,13 @@ export function litter({ size, country, lanes, cells, trees, upkeep, busy, heaps
       lay(d, x - uz * o, z + ux * o, ux * c - uz * s, uz * c + ux * s, w, d === 'lid-valve' ? 0.26 : w, l.low)
     })
     if (l.low) for (const s of [1, -1]) along(l.pts, 24, 9 + s * 3 + seed * 6, (x, z, ux, uz) => {
-      const o = l.w / 2 - 0.21
-      lay(drain, x - uz * o * s, z + ux * o * s, ux * s, uz * s, drain === 'drain-waves' ? 0.42 : 0.52, drain === 'drain-waves' ? 0.42 : 0.36, true)
+      const o = l.w / 2 - 0.21, px = x - uz * o * s, pz = z + ux * o * s
+      lay(drain, px, pz, ux * s, uz * s, drain === 'drain-waves' ? 0.42 : 0.52, drain === 'drain-waves' ? 0.42 : 0.36, true)
+      // Runoff catches at one lip, leaving the grate readable.
+      if (!l.bridge && cell(px, pz) === Cell.Low && H(px, pz, 94) < 0.3 + upkeep.dust * 0.65) {
+        const d = (H(px, pz, 95) < 0.5 ? -1 : 1) * (0.32 + H(px, pz, 96) * 0.16)
+        drift(px + ux * d, pz + uz * d, ux * s, uz * s)
+      }
     })
     if (tar) along(l.pts, 7.5, 3 + seed * 5, (x, z, ux, uz) => {
       const r = H(x, z, 4)
@@ -126,8 +138,11 @@ export function litter({ size, country, lanes, cells, trees, upkeep, busy, heaps
         const near = bustle(x, z), r = H(x + s, z, 63)
         if (r > dirt * (0.62 + near * 0.6)) return
         // Wind and brooms leave most of it along the kerb, some on the pavement.
-        const q = H(x, z + s, 64), o = q < 0.6 ? half - 0.16 - q * 0.45 : q < 0.92 ? half + 0.3 + (q - 0.6) * 5 : half * (q - 0.92) * 10, turn = H(x, z, 65 + s) * 6.283, size = 0.78 + H(x + s, z, 67) * 0.24
-        lay(scrap(H(x, z + s, 68), dirt), x - uz * o * s, z + ux * o * s, Math.cos(turn), Math.sin(turn), size, size)
+        const q = H(x, z + s, 64), o = q < 0.7 ? half - 0.16 - q * 0.38 : q < 0.94 ? half + 0.3 + (q - 0.7) * 6 : half * (q - 0.94) * 13
+        const shift = (H(x + s, z, 69) - 0.5) * 1.2, px = x + ux * shift, pz = z + uz * shift
+        if (l.low && q < 0.7 && (cell(px - uz * (half + 0.45) * s, pz + ux * (half + 0.45) * s) & Cell.Low)) return
+        const turn = H(x, z, 65 + s) * 6.283, size = 0.68 + H(x + s, z, 67) * 0.22
+        lay(scrap(H(x, z + s, 68), dirt), px - uz * o * s, pz + ux * o * s, Math.cos(turn), Math.sin(turn), size, size, l.low && q < 0.7 ? true : undefined)
       })
       if (!quiet) along(l.pts, 1.7, 0.8 + s * 0.4, (x, z, ux, uz) => {
         if (H(x, z + s, 70) > upkeep.dust * (0.5 + luck * 0.45)) return
@@ -136,6 +151,10 @@ export function litter({ size, country, lanes, cells, trees, upkeep, busy, heaps
         if (l.low && (cell(x - uz * (half + .45) * s, z + ux * (half + .45) * s) & Cell.Low)) return
         const o = half - 0.3 + H(x + s, z, 71) * 0.24, flip = H(x, z, 72 + s) < 0.5 ? 1 : -1
         lay('dust', x - uz * o * s, z + ux * o * s, ux * flip, uz * flip, 2.1, 0.42 + upkeep.dust * 0.48)
+        if (l.low && H(x + s, z, 97) < 0.3) {
+          const d = (H(x, z + s, 98) - 0.5) * 1.2
+          drift(x - uz * o * s + ux * d, z + ux * o * s + uz * d, ux * s, uz * s)
+        }
       })
       along(l.pts, 2.6, 1.1 + s * 0.6, (x, z, ux, uz) => {
         const near = bustle(x, z), r = H(x + s, z, 74), o = half + 0.55 + H(x, z + s, 75) * 1.3, turn = H(x, z, 76 + s) * 6.283

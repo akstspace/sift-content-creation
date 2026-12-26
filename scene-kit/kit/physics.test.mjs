@@ -41,6 +41,16 @@ test('physics validates options in the dry run without a renderer or WASM', () =
   }
 })
 
+test('studio bodies inherit wetness and an explicit dry solver still wins', async t => {
+  for (const [options, expected] of [[{},.68], [{ wetness:0 },1]]) {
+    const sim = await setup(t, options)
+    sim.stage.wetness = 1
+    const prop = box(sim,[0,1,0],[1,1,1],{ friction:.8,material:'wood' })
+    sim.advance(0)
+    near(prop.colliders[0].friction(), .8*expected)
+  }
+})
+
 test('live physics runs on integer ticks and can be sampled at 12, 24, 30, 48 or 60 fps', async t => {
   let baseline
   for (const fps of [12,24,30,48,60]) {
@@ -132,6 +142,28 @@ test('a moving scripted obstacle topples a post, then hands off to free motion',
   assert.ok(post.detached && cart.detached)
   assert.ok(post.root.position.x>0 && Math.abs(post.root.quaternion.z)>.02)
   assert.ok(cart.root.position.x>1)
+})
+
+test('a scripted vehicle advances the cabin once across a fractional-frame release', async t=>{
+  const sim = await setup(t,{floor:false,gravity:0}), stage = sim.stage
+  const samples = [], dt = 1/24
+  const car = Object.assign(Object.create(Thing.prototype), {
+    set:stage,id:'sedan',show:true,scale:1,up:0,turn:0,heading:0,group:new T.Group(),
+    rig:{step:(...args)=>samples.push(args)},
+  })
+  stage.scene.add(car.group)
+  const body = sim.body(car,{mode:'kinematic',linearDamping:0})
+  body.release(.065)
+  stage.live = true
+  for (let frame=0; frame<=3; ++frame) {
+    if (!sim.controls(car)) car.to(frame*.4,0,0).step(dt)
+    sim.advance(frame*dt)
+    assert.equal(samples.length,frame+1)
+    near(samples.at(-1)[0],frame ? .4 : 0)
+    near(samples.at(-1)[1],0)
+    near(samples.at(-1)[2],dt)
+  }
+  assert.equal(body.mode,'dynamic')
 })
 
 test('a light strike cannot mask a larger one a few ticks later', async t=>{
@@ -259,7 +291,7 @@ test('all catalog entries instantiate in the solver and keep finite mass and con
     sim.body(thing,{mask:0})
   }
   sim.advance(0); sim.advance(1/24)
-  assert.equal(sim.bodies.length,328)
+  assert.equal(sim.bodies.length,entries.length)
   for (const h of sim.bodies) {
     assert.ok(h.colliders.length && h.colliders.every(c => c.volume()>0 && Number.isFinite(c.volume())),h.name)
     assert.ok(Number.isFinite(h.spec.mass) && h.spec.mass>0,h.name)

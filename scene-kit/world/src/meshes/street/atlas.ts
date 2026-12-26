@@ -173,7 +173,11 @@ function paint(n: string) {
   // Uploading is dear, so wait until a few are done.
   timer ||= window.setTimeout(flushSheet, 160)
 }
-export function flushSheet() { clearTimeout(timer); timer = 0; if (tex) tex.needsUpdate = true }
+export function flushSheet() {
+  if (!timer) return // no new pictures: avoid re-uploading a 32 MiB atlas
+  clearTimeout(timer); timer = 0
+  if (tex) tex.needsUpdate = true
+}
 /** Share of the sheet that is taken */
 export const sheetUse = () => top / H
 /** Start again with an empty sheet. Everything built before shows wrong pictures from then on. */

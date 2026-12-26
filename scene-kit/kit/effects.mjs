@@ -1,5 +1,10 @@
 import ranges from './effects.json' with { type: 'json' }
 
+export function solarHour(value) {
+  if (!Number.isFinite(value) || value < 0 || value > 24) throw new RangeError('hour must be 0 to 24')
+  return value === 24 ? 0 : value
+}
+
 /** Use the same defaults and units as the renderer. Later layers override
  * individual fields, so e.g. a shot grade leaves the film's haze intact. */
 export function effectsFor(...layers) {

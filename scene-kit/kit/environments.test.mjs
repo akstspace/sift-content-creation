@@ -2,7 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Set as Stage } from './director.mjs'
 import { effectsFor } from './effects.mjs'
-import { validateFinish } from './paint.mjs'
+import { materialRepeat, validateFinish } from './paint.mjs'
+import { statSync } from 'node:fs'
+import materials from './library/materials.json' with { type: 'json' }
+
+test('library materials load at their catalog scale even on stages with only the model index', () => {
+  const stage = new Map()
+  assert.equal(new Set(materials.map(m => m.id)).size, materials.length)
+  for (const { id, size } of materials) {
+    assert.equal(materialRepeat(id, stage), size[0])
+    for (const map of ['color', 'normal', 'rough']) {
+      const file = new URL(`../materials/${id.slice(4)}/${map}.jpg`, import.meta.url)
+      assert.ok(statSync(file).size > 0, file.href)
+    }
+  }
+  assert.equal(materialRepeat('tex:flagstone', new Map([['tex:flagstone', { size: [3,3] }]])), 3)
+})
 
 test('softbox dimensions and aim follow the local stage axes', t => {
   const light = { position: { set(...xyz) { this.xyz = xyz } }, lookAt(...xyz) { this.target = xyz } }
@@ -42,11 +57,31 @@ test('a plain finish can use the existing material without loading projection ma
   assert.equal(paper.bevel,.003)
 })
 
+test('the solar hour can be animated, overridden by shot, and reset at midnight', () => {
+  const stage = Object.assign(Object.create(Stage.prototype), {film:{hour:9},shot:{hour:18.75}})
+  assert.equal(stage.hour,18.75)
+  stage.hour = 24; assert.equal(stage.hour,0)
+  stage.hour = 5.25; assert.equal(stage.hour,5.25)
+  stage.hour = undefined; assert.equal(stage.hour,18.75)
+  delete stage.shot; assert.equal(stage.hour,9)
+  for (const bad of [NaN,-.01,24.01,null]) assert.throws(()=>{stage.hour=bad},/hour/)
+})
+
+test('wave controls are independent of wetness and rain and accept a still surface', () => {
+  const film = {waveStrength:.9,waveSpeed:1.6,waveDirection:-120,waterRain:.7}
+  assert.deepEqual(effectsFor(film,{waveStrength:0,waveSpeed:0}),{...film,waveStrength:0,waveSpeed:0})
+  for (const o of [{waveStrength:-.1},{waveStrength:3.1},{waveSpeed:4},{waveSpeed:NaN},{waveDirection:361}]) {
+    assert.throws(()=>effectsFor(o),/wave/)
+  }
+})
+
 test('grading and atmosphere inherit by field and respect explicit zero', () => {
   const layer = { contrast: 1.15, fogDensity: .01, bloom: .65 }
   assert.deepEqual(effectsFor(layer, { bloom: 0 }, { temperature: -.2 }), { contrast: 1.15, fogDensity: .01, bloom: 0, temperature: -.2 })
   assert.equal(layer.bloom, .65)
   assert.deepEqual(effectsFor({ sunRotation: 90, skyLight: .85 }, { sunRotation: -60 }, { keyLight: 0 }), { sunRotation: -60, skyLight: .85, keyLight: 0 })
+  assert.deepEqual(effectsFor({ overcast:.82, waterRain:.3 }, { waterRain:0 }), { overcast:.82, waterRain:0 })
+  for (const settings of [{ overcast:-.01 }, { waterRain:1.01 }]) assert.throws(()=>effectsFor(settings),/effect/)
   for (const settings of [false, null, [], { fog: true }, { grain: NaN }, { fogDensity: -.4 }, { aoRadius: 0 }, { shadowSoftness: 4 }, { sunRotation: -181 }, { keyLight: 4.1 }, { skyLight: -.01 }]) {
     assert.throws(() => effectsFor(settings), /effect/)
   }

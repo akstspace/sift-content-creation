@@ -28,7 +28,7 @@ Before generating views or textures, assess available CPU, graphics, RAM and dis
 
 | Wish | Way |
 | --- | --- |
-| "Make it leather / rusty / wooden" | `kit search metal --materials --look`, then `material: 'tex:...'`. Choose brown leather, curly fur, short coat, herringbone, marble, rusty metal, worn planks or wool felt. |
+| "Make it leather / rusty / wooden" | `kit search metal --materials --look`, then `material: 'tex:...'`. Choose brown leather, curly fur, short coat, herringbone, marble, rusty metal, worn planks, wool felt, oak boards, old cedar, lime plaster or flagstone. |
 | Any other material | `kit texture <name> --prompt "worn green paint on steel, small chips"`, or `--from photo.jpg` with a photo of the user's or one found by web research |
 | Logo, label, number plate, poster | PNG with transparency, `sides` with `width` |
 | A whole design, painted for this object | Views, see below |

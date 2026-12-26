@@ -12,8 +12,9 @@ export { coat } from './vehicles/coat'
 export { hullCoat, setBoatPlace } from './boats/skin'
 export { QUAY } from './vehicles/boats'
 
+type Builder = (q: number, variant: number, moored: boolean) => Form
 /** `lively`: how much it rocks, 1 for something one steps into with care */
-interface Kind { near: (q: number, variant: number) => Form; midAt: number; swap: number; lively: number; shapes: number; far?: (q: number, variant: number) => Form }
+interface Kind { near: Builder; midAt: number; swap: number; lively: number; shapes: number; far?: Builder }
 const BUILD: Record<BoatId, Kind> = {
   'boat-sloop': { near: sloop, midAt: 14, swap: 45, lively: 0.7, shapes: 3 }, 'boat-canal': { near: canalBoat, midAt: 22, swap: 80, lively: 0.18, shapes: 2 }, 'boat-house': { near: houseboat, midAt: 24, swap: 80, lively: 0.06, shapes: 3 }, 'boat-row': { near: rowBoat, midAt: 12, swap: 35, lively: 1, shapes: 3 },
   'boat-gondola': { near: gondola, midAt: 15, swap: 50, lively: 0.9, shapes: 2 }, 'boat-longtail': { near: longtail, midAt: 17, swap: 60, lively: 0.7, shapes: 2 }, 'boat-dinghy': { near: dinghy, midAt: 11, swap: 35, lively: 1, shapes: 3 },
@@ -33,12 +34,13 @@ export const variants = (id: BoatId) => BUILD[id].shapes
 
 const made = new Map<string, VehicleProto>()
 /** Origin on the waterline (y = 0 is the water), bow towards -z. Built on first use and kept. Draw with `hullCoat`. */
-export function boat(id: BoatId, variant = 0): VehicleProto {
-  const key = `${id}/${variant}`
+export function boat(id: BoatId, variant = 0, moored = true): VehicleProto {
+  // The same hull can appear both at a mapped berth and as a free-standing prop.
+  const key = `${id}/${variant}/${moored}`
   let p = made.get(key)
   if (!p) {
     const b = BUILD[id], [long, wide] = BOAT_SIZE[id], end = (f: Form) => launch(f.done(false), long, wide, QUAY.gap, b.lively)
-    p = { near: end(b.near(1, variant)), mid: end(b.near(0.4, variant)), midAt: b.midAt, far: end(b.far ? b.far(0.2, variant) : boatFar(id, variant)), swap: b.swap, cull: 450 }
+    p = { near: end(b.near(1, variant, moored)), mid: end(b.near(0.4, variant, moored)), midAt: b.midAt, far: end(b.far ? b.far(0.2, variant, moored) : boatFar(id, variant)), swap: b.swap, cull: 450 }
     made.set(key, p)
   }
   return p

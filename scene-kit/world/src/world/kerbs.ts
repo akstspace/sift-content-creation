@@ -11,7 +11,30 @@ export interface KerbStyle {
 }
 export interface KerbData { position: Float32Array; normal: Float32Array; color: Float32Array; /** metres along and across, surface layer, paint * 16 + length of a stone */ kerb: Float32Array; index: Uint32Array }
 
-interface Piece { r: Ring; /** a way in at pavement level needs no step here */ x0: number; z0: number; x1: number; z1: number }
+interface Piece { r: Ring; id: number; x0: number; z0: number; x1: number; z1: number }
+
+const EPS = 1e-7 // metres
+
+/** Intersect an edge with a convex piece's inward half-planes, in metres along the edge. */
+function covered(p: Piece, owner: number, x: number, z: number, ux: number, uz: number, lo: number, hi: number): [number, number] | undefined {
+  const { r } = p
+  for (let i = 0; i < r.length; i += 2) {
+    const j = (i + 2) % r.length, dx = r[j] - r[i], dz = r[j + 1] - r[i + 1]
+    const scale = Math.abs(dx) + Math.abs(dz)
+    if (scale < EPS) continue
+    const d = dx * (z - r[i + 1]) - dz * (x - r[i]), rate = dx * uz - dz * ux
+    if (Math.abs(rate) <= 1e-12 * scale) {
+      if (d < -EPS * scale) return
+      // Opposite coincident sides hide one another. On a shared exterior side the first piece wins.
+      if (Math.abs(d) <= EPS * scale && dx * ux + dz * uz > 0 && p.id > owner) return
+    } else {
+      if (rate > 0) lo = Math.max(lo, -d / rate)
+      else hi = Math.min(hi, -d / rate)
+      if (hi - lo <= EPS) return
+    }
+  }
+  return [lo, hi]
+}
 
 /** Everything that lies at the level of the carriageway, as small convex pieces, and the line round all of it. */
 export class Hollow {
@@ -24,7 +47,7 @@ export class Hollow {
     for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; a += r[i] * r[j + 1] - r[j] * r[i + 1] }
     if (Math.abs(a) < 1e-4) return
     if (a < 0) { const o: Ring = []; for (let i = r.length - 2; i >= 0; i -= 2) o.push(r[i], r[i + 1]); r = o }
-    const p: Piece = { r, x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity }
+    const p: Piece = { r, id: this.pieces.length, x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity }
     for (let i = 0; i < r.length; i += 2) { p.x0 = Math.min(p.x0, r[i]); p.x1 = Math.max(p.x1, r[i]); p.z0 = Math.min(p.z0, r[i + 1]); p.z1 = Math.max(p.z1, r[i + 1]) }
     this.pieces.push(p)
     for (let i = Math.floor(p.x0 / 8); i <= Math.floor(p.x1 / 8); i++) for (let j = Math.floor(p.z0 / 8); j <= Math.floor(p.z1 / 8); j++) { const k = this.key(i, j), l = this.grid.get(k); l ? l.push(p) : this.grid.set(k, [p]) }
@@ -47,18 +70,43 @@ export class Hollow {
   }
   /** The outer line inside the square 0..size, piece by piece; nx, nz points out of the hollow. */
   edge(size: number, fn: (ax: number, az: number, bx: number, bz: number, nx: number, nz: number) => void) {
+    const seen = new Set<Piece>(), cuts: [number, number][] = []
     for (const p of this.pieces) {
       if (p.x1 < 0 || p.z1 < 0 || p.x0 > size || p.z0 > size) continue
       for (let i = 0, n = p.r.length; i < n; i += 2) {
         const j = (i + 2) % n, ax = p.r[i], az = p.r[i + 1], dx = p.r[j] - ax, dz = p.r[j + 1] - az, l = Math.hypot(dx, dz)
-        if (l < 0.02) continue
-        const nx = dz / l, nz = -dx / l, m = Math.max(1, Math.ceil(l / 0.4))
-        let from = -1
-        for (let q = 0; q <= m; q++) {
-          let open = false
-          if (q < m) { const t = (q + 0.5) / m, x = ax + dx * t + nx * 0.03, z = az + dz * t + nz * 0.03; open = x >= 0 && z >= 0 && x < size && z < size && !this.has(x, z, p) }
-          if (open && from < 0) from = q
-          if (!open && from >= 0) { fn(ax + (dx * from) / m, az + (dz * from) / m, ax + (dx * q) / m, az + (dz * q) / m, nx, nz); from = -1 }
+        if (l < EPS) continue
+        const ux = dx / l, uz = dz / l
+        // Clip the line itself to the tile. A line on a tile boundary has just one owner.
+        let lo = 0, hi = l
+        if (ux === 0) { if (ax < 0 || ax >= size) continue }
+        else { lo = Math.max(lo, ((ux > 0 ? 0 : size) - ax) / ux); hi = Math.min(hi, ((ux > 0 ? size : 0) - ax) / ux) }
+        if (uz === 0) { if (az < 0 || az >= size) continue }
+        else { lo = Math.max(lo, ((uz > 0 ? 0 : size) - az) / uz); hi = Math.min(hi, ((uz > 0 ? size : 0) - az) / uz) }
+        if (hi - lo <= EPS) continue
+
+        // Walk small boxes along the line so even long diagonals visit only O(length) cells.
+        seen.clear(); cuts.length = 0
+        for (let t = lo; t < hi; t += 8) {
+          const end = Math.min(t + 8, hi)
+          const x0 = Math.floor((ax + ux * (ux > 0 ? t : end) - EPS) / 8), x1 = Math.floor((ax + ux * (ux > 0 ? end : t) + EPS) / 8)
+          const z0 = Math.floor((az + uz * (uz > 0 ? t : end) - EPS) / 8), z1 = Math.floor((az + uz * (uz > 0 ? end : t) + EPS) / 8)
+          for (let a = x0; a <= x1; a++) for (let b = z0; b <= z1; b++) {
+            const cell = this.grid.get(this.key(a, b))
+            if (!cell) continue
+            for (const other of cell) {
+              if (p === other || seen.has(other)) continue
+              seen.add(other)
+              const cut = covered(other, p.id, ax, az, ux, uz, lo, hi)
+              if (cut) cuts.push(cut)
+            }
+          }
+        }
+        cuts.sort((a, b) => a[0] - b[0])
+        for (let k = 0; k <= cuts.length; k++) {
+          const end = k === cuts.length ? hi : cuts[k][0]
+          if (end - lo > EPS) fn(ax + ux * lo, az + uz * lo, ax + ux * end, az + uz * end, uz, -ux)
+          if (k < cuts.length) lo = Math.max(lo, cuts[k][1])
         }
       }
     }
@@ -98,21 +146,122 @@ export function corners(x: number, z: number, arms: Arm[], fn: (tri: Ring) => vo
   })
 }
 
+interface End { vertex: number; x: number; z: number; nx: number; nz: number; length: number; dropped: boolean }
+interface Join { before?: End; after?: End; ambiguous?: boolean }
+
+// Keep the roll inside the toe. At the cut (offset zero) the stone must already
+// be above the pavement depth sheet, or a strip of paving shows through it.
+const TOE = -0.012, SHOULDER = -0.011, LIP = 0.001
+type Row = [offset: number, height: number, out: number, up: number, across: number, tone: number, tilt: number]
+
+/** Local mineral variation, stable across rebuilds and independent of edge order. */
+function grain(x: number, z: number) {
+  let h = Math.imul(Math.round(x * 1000), 374761393) + Math.imul(Math.round(z * 1000), 668265263)
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+
 /** Kerb stones: an upright face with a worn, rounded edge and a flat top, or a sloping stone where a drive comes in. */
 export class Kerbs {
   private p: number[] = []; private n: number[] = []; private c: number[] = []; private k: number[] = []; private i: number[] = []
+  private joins = new Map<string, Join>()
   constructor(private s: KerbStyle) {}
-  piece(ax: number, az: number, bx: number, bz: number, nx: number, nz: number, dropped: boolean, painted = true) {
-    const { s } = this, l = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / l, uz = (bz - az) / l, u = ax * ux + az * uz
-    // [out from the edge, height, normal outwards, normal up, metres across the stone]
-    const rows: [number, number, number, number, number][] = dropped
-      ? [[-0.42, -STEP + 0.003, -0.24, 0.97, 0], [0, 0.004, -0.24, 0.97, 0.44], [0, 0.004, 0, 1, 0.44], [s.wide, 0.004, 0, 1, 0.44 + s.wide]]
-      : [[-0.012, -STEP - 0.01, -1, 0.05, 0], [0, -0.026, -0.98, 0.2, 0.1], [0.024, 0.004, -0.2, 0.98, 0.14], [s.wide, 0.004, 0, 1, 0.14 + s.wide]]
-    const b = this.p.length / 3
-    for (const [o, y, out, up, v] of rows) for (const [x, z, a] of [[ax, az, u], [bx, bz, u + l]]) {
-      this.p.push(x + nx * o, y, z + nz * o); this.n.push(nx * out, up, nz * out); this.c.push(...s.color); this.k.push(a, v, s.layer, (dropped || !painted ? 0 : s.paint) * 16 + s.stone)
-    }
-    for (let r = 0; r < 3; r++) { if (dropped && r === 1) continue; const q = b + r * 2; this.i.push(q, q + 1, q + 2, q + 2, q + 1, q + 3) }
+  private endpoint(side: 'before' | 'after', end: End) {
+    // Intersections computed on different edges can differ by roundoff. Leave open tile ends square.
+    const key = `${Math.round(end.x * 1e6)},${Math.round(end.z * 1e6)}`
+    let join = this.joins.get(key)
+    if (!join) this.joins.set(key, join = {})
+    if (join[side]) join.ambiguous = true // separate outlines touching at one point
+    join[side] = end
   }
-  done(): KerbData { return { position: new Float32Array(this.p), normal: new Float32Array(this.n), color: new Float32Array(this.c), kerb: new Float32Array(this.k), index: new Uint32Array(this.i) } }
+  private join(a: End, b: End) {
+    const vx = a.nx + b.nx, vz = a.nz + b.nz, m = Math.hypot(vx, vz)
+    if (m < EPS) return
+    const mx = vx / m, mz = vz / m, cos = m / 2, sin = a.nx * mz - a.nz * mx
+    const reach = 0.49 * Math.min(a.length, b.length)
+    // Intersect corresponding offsets on the bisector. Taper at needles, or where the
+    // inside of a bend would eat through the adjoining stone and reverse its triangles.
+    const scale = (offset: number) => Math.min(1 / cos, 3, offset * sin < 0 ? reach / Math.abs(offset * sin) : Infinity)
+    const top = scale(this.s.wide), toe = scale(a.dropped || b.dropped ? -0.42 : TOE)
+    const { x, z } = a
+    for (const end of [a, b]) {
+      const offsets = end.dropped ? [-0.42 * toe, 0, 0, this.s.wide * top]
+        : [TOE * toe, SHOULDER * toe, LIP * Math.min(toe, top), this.s.wide * top]
+      for (let row = 0; row < 4; row++) {
+        const q = 3 * (end.vertex + 2 * row), d = offsets[row]
+        this.p[q] = x + d * mx; this.p[q + 2] = z + d * mz
+      }
+    }
+    if (a.dropped !== b.dropped) {
+      // Fill the exposed cheek at the end of a ramp without flattening its sloping face.
+      const d = a.dropped ? a.vertex : b.vertex, r = a.dropped ? b.vertex : a.vertex
+      const base = this.p.length / 3, sign = a.dropped ? 1 : -1
+      for (const v of [d, r, r + 2, r + 4, d + 2]) {
+        const q = 3 * v, y = this.p[q + 1]
+        this.p.push(this.p[q], y, this.p[q + 2]); this.n.push(sign * mz, 0, -sign * mx); this.c.push(...this.s.color)
+        this.k.push((this.p[q] - x) * mx + (this.p[q + 2] - z) * mz, y + STEP, this.s.layer, this.s.stone)
+      }
+      for (const k of (a.dropped ? [0, 2, 1, 0, 4, 2, 4, 3, 2] : [0, 1, 2, 0, 2, 4, 4, 2, 3])) this.i.push(base + k)
+    }
+  }
+  piece(ax: number, az: number, bx: number, bz: number, nx: number, nz: number, dropped: boolean, painted = true) {
+    const { s } = this, l = Math.hypot(bx - ax, bz - az)
+    if (l <= EPS) return
+    const ux = (bx - ax) / l, uz = (bz - az) / l, u = ax * ux + az * uz
+    const finish = (dropped || !painted ? 0 : s.paint) * 16 + s.stone
+    const vertex = (x: number, z: number, a: number, [o, y, out, up, v, tone, tilt]: Row) => {
+      const inv = 1 / Math.hypot(out, up, tilt)
+      this.p.push(x + nx * o, y, z + nz * o)
+      this.n.push((nx * out + ux * tilt) * inv, up * inv, (nz * out + uz * tilt) * inv)
+      this.c.push(s.color[0] * tone, s.color[1] * tone, s.color[2] * tone)
+      this.k.push(a, v, s.layer, finish)
+    }
+    const profile = (x: number, z: number): Row[] => {
+      if (dropped) return [
+        [-0.42, -STEP + 0.003, -0.24, 0.97, 0, 1, 0], [0, 0.004, -0.24, 0.97, 0.44, 1, 0],
+        [0, 0.004, 0, 1, 0.44, 1, 0], [s.wide, 0.004, 0, 1, 0.44 + s.wide, 1, 0],
+      ]
+      const g = grain(x, z), tilt = (g - 0.5) * 0.1
+      // The material replaces mineral colour with paint where intact. Leave
+      // the exposed aggregate darker at the damp foot and in broken corners.
+      return [
+        [TOE, -STEP - 0.01, -1, 0.01, 0, 0.5 + 0.16 * g, 0],
+        [SHOULDER, -0.013, -1, 0.06 + 0.1 * g, 0.105, 0.94, tilt],
+        [LIP, 0.004, -0.05 - 0.09 * g, 1, 0.128, 1, -tilt],
+        [s.wide, 0.004, 0, 1, 0.128 + s.wide - LIP, 0.77 + 0.11 * g, 0],
+      ]
+    }
+    const b = this.p.length / 3, left = profile(ax, az), right = profile(bx, bz)
+    this.endpoint('after', { vertex: b, x: ax, z: az, nx, nz, length: l, dropped })
+    this.endpoint('before', { vertex: b + 1, x: bx, z: bz, nx, nz, length: l, dropped })
+    for (let r = 0; r < 4; r++) {
+      vertex(ax, az, u, left[r]); vertex(bx, bz, u + l, right[r])
+    }
+    const quad = (q: number) => this.i.push(q, q + 1, q + 2, q + 2, q + 1, q + 3)
+    if (dropped || l < Math.max(3, 3 * s.stone)) {
+      quad(b); if (!dropped) quad(b + 2)
+    } else {
+      // Round the long edges and take a bite out of the shoulder at a course
+      // joint. Only three interior vertices, regardless of street length. The
+      // two highlights either side of the break share a tangent along the roll.
+      const t = Math.round((u + l / 2) / s.stone) * s.stone - u
+      const g = grain(ax + ux * t, az + uz * t), span = 0.032 + 0.052 * g
+      const at = (d: number, row: Row) => vertex(ax + ux * d, az + uz * d, u + d, row)
+      const nick = b + 8, a = nick + 1, c = nick + 2
+      at(t, [-0.0095 + 0.002 * g, -0.017 - 0.006 * g, -1, 0.25 + 0.14 * g, 0.101 - 0.006 * g, 0.68, (g - 0.5) * 0.15])
+      const roll: Row = [-0.0065, 0.0005, -0.78 + 0.14 * g, 0.76, 0.115, 0.94, 0]
+      at(t - span, roll); at(t + span, roll)
+      // Split the front and bevel together. Leave both mitres, the buried
+      // toe and the flat cap untouched so adjacent stones still meet exactly.
+      this.i.push(b, b + 1, nick, b, nick, b + 2, nick, b + 1, b + 3)
+      this.i.push(b + 2, nick, a, nick, c, a, nick, b + 3, c)
+      this.i.push(b + 2, a, b + 4, b + 3, b + 5, c, b + 4, a, b + 5, a, c, b + 5)
+    }
+    quad(b + 4)
+  }
+  done(): KerbData {
+    for (const { before, after, ambiguous } of this.joins.values()) if (before && after && !ambiguous) this.join(before, after)
+    this.joins.clear()
+    return { position: new Float32Array(this.p), normal: new Float32Array(this.n), color: new Float32Array(this.c), kerb: new Float32Array(this.k), index: new Uint32Array(this.i) }
+  }
 }

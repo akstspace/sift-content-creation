@@ -23,26 +23,55 @@ const EAST = new Set(['cn', 'jp', 'in', 'th', 'tr'])
  * wraps the picture round the returns, leaving the original panes unobstructed.
  * Run measure-shops.mjs after replacing any of the pictures. */
 export function joinery(pen: Pen, picture: string, layer: number, a: number, y: number, w: number, h: number) {
-  const cuts = (shopCuts as Record<string, number[]>)[picture]
-  if (!cuts || w < 1.2 || h < 1.5) return
-  const head = Math.min(.33, cuts[0] / 1000), top = 1 - head, spring = y + h * top
-  function strip(u: number, v: number, lo: number, hi: number, d: number) {
+  if (layer < 0 || w < 1.2 || h < 1.5) return
+  function strip(u: number, v: number, lo: number, hi: number, d: number, caps = 0) {
     const left = a + w * u, right = a + w * v, lip = Math.min(.006, (v - u) * .3)
     const face = (x0: number, x1: number, s0: number, o0: number, s1: number, o1: number) =>
       pen.part(layer, w, h, x0, x1, lo, hi, s0, o0, s1, o1, y + h * lo, y + h * hi, pen.seed, true)
     face(u, v, left, d, right, d)
     face(u + lip, u, left, 0, left, d)
     face(v, v - lip, right, d, right, 0)
+    const fold = Math.min(.01, (hi - lo) * .3), base = y + h * lo, top = y + h * hi
+    if (caps & F.Bottom) pen.patch(layer, w, h, [left, base, 0, u, lo + fold, right, base, 0, v, lo + fold,
+      right, base, d, v, lo, left, base, d, u, lo], pen.seed, true)
+    if (caps & F.Top) pen.patch(layer, w, h, [left, top, d, u, hi, right, top, d, v, hi,
+      right, top, 0, v, hi - fold, left, top, 0, u, hi - fold], pen.seed, true)
   }
-  if (head > 0) {
-    const d = .052, b = a + w
-    strip(0, 1, top, 1, d)
-    pen.patch(layer, w, h, [a, spring, 0, 0, top + .01, b, spring, 0, 1, top + .01,
-      b, spring, d, 1, top, a, spring, d, 0, top], pen.seed, true)
+  // The same roller shutter lowered to two different stops. The alpha scan
+  // misses the closed shop entirely and counts part of the open roll as fascia.
+  const both = F.Top | F.Bottom
+  if (picture === 'in-shop-closed' || picture === 'in-shop-store') {
+    const closed = picture === 'in-shop-closed', guide = closed ? .037 : .031
+    strip(0, 1, .77, 1, .105, both)
+    strip(0, guide, 0, .77, .068)
+    strip(1 - guide, 1, 0, .77, .068)
+    // The bottom rail slides inside the guides and carries the locking tabs.
+    strip(guide - .003, 1 - guide + .003, closed ? .023 : .558, closed ? .084 : .602, .044, both)
+    if (!closed) strip(.049, .951, .294, .318, .094, both) // glass display counter
+    return
   }
+  const cuts = (shopCuts as Record<string, number[]>)[picture]
+  if (!cuts) return
+  const head = Math.min(.33, cuts[0] / 1000), top = 1 - head
+  if (head > 0) strip(0, 1, top, 1, .052, both)
   for (let i = 1; i < cuts.length; i += 2) {
     const u = cuts[i] / 1000, v = cuts[i + 1] / 1000
     strip(u, v, 0, top, Math.min(.046, (v - u) * w * .62))
+  }
+  // The serving ledge ends at the doorpost. Dutch display windows have
+  // separate sills over their timber or tiled panels, flanking the entrance.
+  if (picture === 'in-shop-chai') strip(.024, .715, .276, .296, .115, both)
+  function sills(edge: number, jamb: number, lo: number, hi: number) {
+    strip(edge, jamb, lo, hi, .079, both)
+    strip(1 - jamb, 1 - edge, lo, hi, .079, both)
+  }
+  if (picture === 'nl-shop-green') sills(.046, .386, .198, .229)
+  if (picture === 'nl-shop-white') sills(.056, .365, .205, .241)
+  if (picture === 'nl-shop-cafe') sills(.048, .337, .214, .244)
+  if (picture === 'nl-shop-black') {
+    strip(.373, .383, 0, top, .029)
+    strip(.617, .627, 0, top, .029)
+    sills(.015, .376, .147, .164)
   }
 }
 
@@ -64,6 +93,10 @@ export function shopfronts(t: Site) {
     const posts: number[] = [], muted = BOARD_COUNTRY[p.code] ?? BOARDS
     let named = 0, muralUsed = false
     const picture = p.look.shops.find(([n]) => p.opening(n) === f.b.shop)?.[0] ?? '', shown = PICTURED[picture] ?? -1, iso = p.iso ?? p.code, words = wordsOf(iso), dry = dryAt(iso), house = Math.round(p.seed * 255)
+    if (f.machiya) {
+      for (const s of f.shops) close(t, () => joinery(pen, picture, f.b.shop, s.s - s.w / 2, p.min + .02, s.w, s.h))
+      continue
+    }
     for (const s of f.shops) {
       const a = Math.max(0.06, s.s - s.w / 2 - 0.07), b = Math.min(f.q.l - 0.06, s.s + s.w / 2 + 0.07), q0 = r(), q = shown < 0 ? q0 : p.rand(490 + Math.floor(s.k / 3)), list = loud && q < 0.28 ? LOUD : muted, board = list[Math.floor(q * list.length)], paint: Paint = trim(board), h = top - y0
       // Where the front shows what is sold, its name stands over the first window only.

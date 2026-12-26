@@ -114,12 +114,16 @@ chips.needsUpdate = true
 /** A separate view reflected about the carriageway, independent of the lower canal surface. */
 export const pavement = {
   uChips: { value: chips }, uMirror: { value: null as THREE.Texture | null },
+  uStreetDepth: { value: null as THREE.DepthTexture | null },
   uMirrorM: { value: new THREE.Matrix4() }, uHasMirror: { value: 0 }, uRoadMirrorY: { value: 0 },
 }
 
 const GROUND_FRAG = /* glsl */ `
   vec2 wp = vGw.xz;
-  float grain = texture2D(uNoise, wp * .83).a - .5, mid = texture2D(uNoise, wp * .11 + .3).g - .5, broad = texture2D(uNoise, wp * .017).b - .5;
+  vec4 fines = texture2D(uNoise, wp * .83) - .5;
+  vec3 patches = texture2D(uNoise, wp * .11 + .3).rgb - .5;
+  vec3 grade = texture2D(uNoise, wp * .017).rgb - .5;
+  float grain = fines.a, mid = patches.g, broad = grade.b;
   float w = max(fwidth(wp.x), fwidth(wp.y));
   vec3 g = vColor.rgb * vColor.rgb;
   float gRough = .9, joint = 0.; vec2 gSlope = vec2(0.);
@@ -172,7 +176,7 @@ const GROUND_FRAG = /* glsl */ `
   // Mineral grains are locked to world metres even where two road strips overlap.
   // Mipmaps remove subpixel glints before they can crawl during a tracking shot.
   bool paved = kind == -2 || (kind >= 0 && kind <= 3) || kind == 6 || kind == 17 || kind >= 27;
-  float pool = 0., damp = 0.;
+  float pool = 0., damp = 0., slick = 0.;
   vec2 grit = vec2(0.);
   if (paved) {
     vec4 chip = texture2D(uChips, wp / .512);
@@ -180,28 +184,46 @@ const GROUND_FRAG = /* glsl */ `
     grit = (chip.rg - .5) * coarse;
     g *= 1. + (chip.b - .5) * .83 * coarse;
     gRough += (.39 - chip.a) * .32 * coarse;
-    // A damp binder absorbs light before there is standing water. Vary
-    // coverage, not the reflectivity of the water in an already filled low.
-    // All layers use the same metre-space waterline across road junctions.
-    vec2 drainage = mat2(.96, .28, -.28, .96) * wp;
-    vec4 dip = texture2D(uNoise, drainage * vec2(.036, .064) + .13) - .5;
-    // build.ts leaves concrete exposed in the gutter along lowered roads.
-    float gutter = kind == 27 ? 1. : 0.;
-    float basin = mid * .49 + broad * .63 + dip.r * .91 + grain * .19 + (.5 - chip.b) * .17;
-    float wet = clamp(uWetness, 0., 1.);
-    float fringe = .032 + min(w * .8, .085);
-    float level = basin + .25 * gutter + wet * .49 - .62 - (blocks ? .13 : 0.);
-    pool = smoothstep(.12, .55, wet) * smoothstep(-fringe, fringe, level);
-    damp = max(pool, smoothstep(0., .87, wet) * smoothstep(-.5, .22, basin + wet * .52));
-    float tar = kind == 0 || kind == 1 || kind == 27 ? 1. : 0.;
-    g *= (1. - damp * (.36 + .36 * tar)) * (1. - pool * .15) * (1. - damp * joint * .53);
-    // A broken film polishes exposed stones while porous joints stay matte.
-    // Once submerged, even coarse aggregate stops perturbing the water surface.
-    float polish = dip.g * .57 + mid * .34 + grain * .27 + (chip.a - .39) * .36;
-    float filmRough = clamp((blocks ? .31 : .44) - polish - basin * .32, .16, .69);
-    gRough = mix(gRough, mix(filmRough, .68, joint), damp);
-    gRough = mix(gRough, .093 + .045 * (dip.b + .5), pool);
-    gSlope *= (1. + damp * (.65 * joint - .23)) * (1. - pool * .97);
+    if (uWetness > 0.) {
+      // Warp the long depressions with the local grade. The same waterline
+      // crosses road strips, paint and junctions regardless of their UVs.
+      float wet = min(uWetness, 1.);
+      vec2 drainage = mat2(.96, .28, -.28, .96) * wp + grade.rg * .8;
+      vec3 dip = texture2D(uNoise, drainage * vec2(.036, .064) + .13).rgb - .5;
+      float basin = mid * .52 + broad * .56 + dip.r * .94;
+      // Concrete exposed beside the kerb collects silt and drains unevenly.
+      float gutter = kind == 27 ? 1. : 0.;
+      float channel = gutter * max(0., .235 + dip.b * .48 + patches.r * .22);
+
+      // A second size of stone breaks up the half-metre repeat. Proud faces
+      // interrupt the shallow edges but disappear under deeper, still water.
+      mat2 turn = mat2(.8, .6, -.6, .8);
+      vec4 stone = texture2D(uChips, turn * wp * .79 + dip.gb * .12);
+      float relief = (stone.b - .53) * .14 + (chip.b - .53) * .09 - fines.r * .18 - grain * .1;
+      float level = basin + channel - relief + wet * .47 - .585 - (blocks ? .14 : 0.);
+      float fringe = .021 + min(w * .85, .1);
+      float fill = smoothstep(.12, .55, wet);
+      pool = fill * smoothstep(-fringe, fringe, level);
+      slick = fill * smoothstep(-.19, .025, level);
+      damp = max(pool, smoothstep(0., .87, wet) * smoothstep(-.5, .22, basin + wet * .52));
+
+      // Wet binder darkens around the lighter aggregate. Keep the actual
+      // paving bond porous, including on locally supplied block textures.
+      float absorption = kind == 0 || kind == 1 || kind == 27 ? .67 : .46;
+      if (blocks) absorption += .035 + patches.b * .28 + dip.g * .21;
+      g *= (1. - damp * absorption) * (1. - pool * .15) * (1. - damp * joint * .58);
+      g *= 1. - damp * gutter * vec3(.22, .31, .4);
+      float exposed = coarse * damp * (1. - pool);
+      vec3 mineral = mix(vec3(.86, .94, 1.), vec3(1.35, 1., .57), smoothstep(-.2, .2, fines.b + patches.r * .5));
+      g *= 1. + exposed * ((stone.b - .53) * .9 + smoothstep(.57, .86, stone.b) * mineral * .7);
+      grit += (stone.rg - .5) * turn * (.72 * exposed);
+
+      float polish = dip.g * .32 + grain * .14 + (chip.a - .39) * .3 + (stone.a - .34) * .23;
+      float filmRough = clamp((blocks ? .41 : .47) - polish - basin * .16 - slick * .09, blocks ? .3 : .21, .71);
+      gRough = mix(gRough, mix(filmRough, .71, joint), damp);
+      gRough = mix(gRough, .093 + .045 * (dip.b + .5), pool);
+      gSlope *= (1. + damp * (.65 * joint - .23)) * (1. - pool * .97);
+    }
   }
   diffuseColor.rgb = g;
 `
@@ -210,14 +232,14 @@ function groundMaterial(low = false) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false })
   // Anything painted on top of water closes the hole again, so bridges are solid. What lies low shows only through its own hole.
   Object.assign(m, low ? { stencilWrite: true, stencilRef: 2, stencilFunc: THREE.EqualStencilFunc } : { stencilWrite: true, stencilRef: 0, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp, stencilZFail: THREE.ReplaceStencilOp })
-  return patch(m, 'ground-wet-v4', (s) => {
+  return patch(m, 'ground-wet-v6', (s) => {
     Object.assign(s.uniforms, surf, pavement)
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nattribute float kind; attribute vec2 guv; flat varying float vKind; varying vec2 vGuv; varying vec3 vGw;')
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0., 1., 0.);')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKind = kind; vGuv = guv; vGw = (modelMatrix * vec4(position, 1.)).xyz;')
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', `#include <common>\n${SURF_GLSL}\n${LAMP_GLSL}\nuniform sampler2D uNoise, uChips, uMirror; uniform mat4 uMirrorM; uniform float uWetness, uHasMirror, uRoadMirrorY; flat varying float vKind; varying vec2 vGuv; varying vec3 vGw;`)
+      .replace('#include <common>', `#include <common>\n${SURF_GLSL}\n${LAMP_GLSL}\nuniform sampler2D uNoise, uChips, uMirror, uStreetDepth; uniform mat4 uMirrorM; uniform float uWetness, uHasMirror, uRoadMirrorY; flat varying float vKind; varying vec2 vGuv; varying vec3 vGw;`)
       .replace('#include <color_fragment>', GROUND_FRAG)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = clamp(gRough, .08, 1.);')
       .replace('#include <normal_fragment_begin>', 'float faceDirection = 1.; vec3 normal = normalize((viewMatrix * vec4(0., cameraPosition.y < 0. ? -1. : 1., 0., 0.)).xyz); vec3 nonPerturbedNormal = normal;')
@@ -225,26 +247,40 @@ function groundMaterial(low = false) {
       .replace('#include <opaque_fragment>', `
         // Occlude the broad sky reflection in the pores between wet stones.
         // Direct specular stays intact so glints take their colour from the light.
-        float occlusion = damp * (1. - pool) * mix(.39, .79, smoothstep(.18, .54, gRough + joint));
+        float occlusion = damp * (1. - pool) * mix(.35, .74, smoothstep(.18, .54, gRough + joint));
         outgoingLight -= reflectedLight.indirectSpecular * occlusion;
-        if (damp > .001 && uHasMirror > .5 && abs(vGw.y - uRoadMirrorY) < .005) {
+        if (damp > .001 && uHasMirror > .5 && cameraPosition.y > vGw.y) {
           vec4 proj = uMirrorM * vec4(vGw, 1.);
+          vec3 V = normalize(cameraPosition - vGw);
+          if (vGw.y > uRoadMirrorY + .005) {
+            // Sidewalks and flush lanes sit above the carriageway. Start at
+            // infinity, then intersect the reflected ray with the measured
+            // depth of the street. The oblique near plane is parallel to
+            // the pavement, so sampled depth varies with height as well as
+            // distance. Solve in homogeneous space before dividing by w.
+            vec4 ray = uMirrorM * vec4(-V.x, V.y, -V.z, 0.);
+            vec2 farUV = ray.xy / max(ray.w, .001);
+            float z = textureLod(uStreetDepth, farUV, 0.).r;
+            float denom = ray.z - z * ray.w;
+            float t = abs(denom) > .00001 ? (z * proj.w - proj.z) / denom : -1.;
+            proj = z < .99999 && t > 0. ? proj + ray * min(t, 120.) : ray;
+          }
           if (proj.w > .001) {
-            vec2 bend = (gSlope + grit) * mix(.025, .003, pool) + vec2(mid, grain) * mix(.009, .004, pool);
+            vec2 bend = mix((gSlope + grit) * .023 + vec2(mid, grain) * .008, patches.rb * .002, pool);
             vec2 uv = proj.xy / proj.w + bend;
             // Leave room for the coarser of the two mip levels used by trilinear filtering.
-            float lod = mix(1.7 + 3. * gRough, .16, pool);
+            float lod = mix(1.7 + 3. * gRough - slick * .6, .16, pool);
             vec2 inset = .5 * exp2(ceil(lod)) / vec2(textureSize(uMirror, 0));
             vec2 edge = min(uv, 1. - uv) - inset;
             float coverage = smoothstep(0., .035, min(edge.x, edge.y));
             if (coverage > 0.) {
               vec3 reflection = textureLod(uMirror, uv, lod).rgb;
-              vec3 V = normalize(cameraPosition - vGw);
               // Replace the broad sky lobe with the reflected street under
               // the film, leaving the sun and lamp highlights intact.
               float grazing = pow(1. - clamp(V.y, 0., 1.), 5.);
               float fresnel = mix(.039, .91, grazing);
-              float amount = coverage * mix(.08 * damp, .96, pool);
+              float film = damp * (mix(.4, .11, smoothstep(.21, .52, gRough)) + slick * .22) * (1. - joint * .8);
+              float amount = coverage * mix(film, .96, pool);
               vec3 skySpecular = reflectedLight.indirectSpecular * (1. - occlusion);
               outgoingLight += amount * (reflection * fresnel - skySpecular - totalDiffuse * fresnel);
             }
@@ -273,37 +309,52 @@ Object.assign(lowDepth, { stencilWrite: true, stencilRef: 2, stencilFunc: THREE.
 /** Kerb stones from src/world/kerbs.ts: joints, a tone of their own for each stone, dirt at the foot, painted ones where that is usual. */
 export const kerb = patch(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, shadowSide: THREE.DoubleSide }), 'kerb', (s) => {
   Object.assign(s.uniforms, surf)
+  s.uniforms.uChips = pavement.uChips
   s.vertexShader = s.vertexShader
     .replace('#include <common>', '#include <common>\nattribute vec4 kerb; varying vec2 vK; flat varying vec2 vKi; varying vec3 vGw; varying float vDeep;')
     .replace('#include <begin_vertex>', '#include <begin_vertex>\nvK = kerb.xy; vKi = kerb.zw; vGw = (modelMatrix * vec4(position, 1.)).xyz; vDeep = -position.y;')
   s.fragmentShader = s.fragmentShader
-    .replace('#include <common>', `#include <common>\n${SURF_GLSL}\n${LAMP_GLSL}\nuniform sampler2D uNoise; uniform float uWetness; varying vec2 vK; flat varying vec2 vKi; varying vec3 vGw; varying float vDeep;`)
+    .replace('#include <common>', `#include <common>\n${SURF_GLSL}\n${LAMP_GLSL}\nuniform sampler2D uNoise, uChips; uniform float uWetness; varying vec2 vK; flat varying vec2 vKi; varying vec3 vGw; varying float vDeep;`)
     .replace('#include <color_fragment>', `
-      float paintKind = floor(vKi.y / 16. + .001), len = vKi.y - paintKind * 16., at = vK.x / len, id = floor(at);
+      float paintKind = floor(vKi.y / 16. + .001), len = vKi.y - paintKind * 16.;
+      // Course joints wander a few millimetres. Break up both the stone
+      // division and the worn paint along that same boundary.
+      vec4 fleck = texture2D(uNoise, vK * vec2(1.7, 2.8));
+      float at = (vK.x + .013 * (fleck.r - .5) + .002 * (fleck.a - .5)) / len, id = floor(at);
       int kl = int(vKi.x + .5); vec2 kp = vec2(vK.x + id * 3.7, vK.y + id * 1.3);
       float w = max(fwidth(vK.x), 1e-4), own = fract(sin(id * 91.7) * 4375.5);
       vec3 g = vColor.rgb * mix(vec3(1.), surfTone(kp, kl), .8) * (.84 + .3 * own);
-      float rough = .85, wear = texture2D(uNoise, vK * vec2(.9, 2.)).a * .5 + texture2D(uNoise, vGw.xz * .31).g * .7;
+      vec4 chip = texture2D(uChips, vK / .48);
+      float rough = .85, wear = fleck.g * .68 + texture2D(uNoise, vGw.xz * .31).g * .52;
+      float edge = 1. - smoothstep(.005, .045, abs(vK.y - .115));
+      float damage = wear + .14 * edge + .21 * (chip.b - .5) + .08 * own + .17 * (fleck.r - .5);
+      float intact = 0.;
       if (paintKind > .5) {
         bool odd = mod(id, 2.) > .5;
         vec3 a = paintKind < 1.5 ? vec3(.62) : paintKind < 2.5 ? vec3(.62, .4, .04) : paintKind < 3.5 ? vec3(.62) : vec3(.62, .4, .04);
         vec3 b = paintKind < 2.5 ? vec3(.022) : paintKind < 3.5 ? vec3(.42, .03, .025) : a;
-        float left = smoothstep(.98, .62, wear) * .92;
-        g = mix(g, odd ? a : b, left); rough = mix(rough, .6, left);
+        float feather = .028 + .15 * smoothstep(.001, .012, w);
+        intact = 1. - smoothstep(.79 - feather, .79 + feather, damage);
+        g = mix(g, (odd ? a : b) * (.78 + .34 * own + .23 * (fleck.b - .5)), intact);
+        rough = mix(rough, .58, intact);
       }
-      float joint = abs(fract(at + .5) - .5) * len;
+      g *= 1. + (.74 - .35 * intact) * (chip.b - .5);
+      float joint = abs(fract(at + .5) - .5) * len - .004 * (fleck.a - .5);
       float groove = (1. - smoothstep(.002, .008 + w * .5, joint)) * min(1., .016 / w);
       g *= 1. - .76 * groove;
       // Splashes and dust gather where the stone meets the gutter; feet and tyres polish and darken the edge.
       g *= mix(1., .52, smoothstep(.045, .125, vDeep) * (.7 + .3 * wear)) * (.9 + .2 * wear);
       float damp = uWetness * (.45 + .55 * smoothstep(.02, .11, vDeep));
+      float foot = smoothstep(.081, .119, vDeep + (fleck.g - .5) * .075);
+      g *= mix(vec3(1.), vec3(.38, .44, .23), foot * (.52 + .42 * wear));
       vec4 stone = surfBump(kp, kl);
-      rough = mix(rough, .29 + .14 * stone.w, damp);
+      rough = mix(rough, .21 + .15 * stone.w + .09 * (1. - intact), damp);
       diffuseColor.rgb = g * (1. - .38 * damp);`)
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rough;')
     .replace('#include <normal_fragment_maps>', `
       vec2 edgeSlope = vec2(sign(.5 - fract(at)) * groove * .55, 0.);
-      normal = surfBend(normal, -vViewPosition, vK, stone.xy * .66 + edgeSlope);`)
+      vec2 tooth = (chip.rg - .5) * (.62 - .33 * intact);
+      normal = surfBend(normal, -vViewPosition, vK, stone.xy * .66 + edgeSlope + tooth);`)
     .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse += lampLight(vGw, normalize((vec4(normal, 0.) * viewMatrix).xyz)) * BRDF_Lambert(material.diffuseColor);')
     .replace('#include <aomap_fragment>', '#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= .74;')
 })

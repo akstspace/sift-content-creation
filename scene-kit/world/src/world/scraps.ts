@@ -48,18 +48,35 @@ function specks(c: C, r: () => number, n: number, inks: string[], size: [number,
 }
 const cloud = (c: C, x: number, y: number, r: number, color: string, a: number) => { const g = c.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, `rgba(${color},${a})`); g.addColorStop(0.5, `rgba(${color},${a * 0.55})`); g.addColorStop(1, `rgba(${color},0)`); c.fillStyle = g; c.fillRect(x - r, y - r, r * 2, r * 2) }
 
-const HUES = ['#c4322b', '#e0a126', '#2b63a6', '#2f7d46', '#d8662a', '#6a3a86', '#e4e2dc', '#b51f55']
+const HUES = ['#a44b39', '#bb8d44', '#516f85', '#56755c', '#aa6543', '#71566e', '#c4bfb0', '#994854']
+const LEAVES = ['#81522e', '#b27d37', '#795d32', '#c99538', '#615136', '#8a783a', '#676334']
+/** A curled blade, with the far half of the fold in shade. */
+function fallen(c: C, r: () => number) {
+  const l = 18 + r() * 29, w = l * (0.32 + r() * 0.46), tip = (r() - 0.5) * w, bend = (r() - 0.5) * w * 0.7
+  const fold = w * (0.5 + r())
+  c.fillStyle = LEAVES[Math.floor(r() * LEAVES.length)]
+  c.beginPath(); c.moveTo(-l, 0)
+  c.bezierCurveTo(-l * 0.6, -w, l * 0.12, -w * (0.5 + r()), l, tip)
+  c.bezierCurveTo(l * 0.4, fold, -l * 0.65, w, -l, 0)
+  resting(c, true); c.fill(); resting(c, false)
+  c.beginPath(); c.moveTo(-l, 0); c.quadraticCurveTo(0, bend, l, tip)
+  c.bezierCurveTo(l * 0.4, fold, -l * 0.65, w, -l, 0)
+  c.fillStyle = 'rgba(49,31,14,.32)'; c.fill()
+  c.strokeStyle = 'rgba(214,171,91,.68)'; c.lineWidth = 1.6
+  c.beginPath(); c.moveTo(-l - 9, -bend * 0.4); c.lineTo(-l, 0); c.quadraticCurveTo(0, bend, l, tip); c.stroke()
+}
 const DRAW: Record<Scrap, (c: C, r: () => number) => void> = {
   butts(c, r) { for (let i = 0; i < 7; i++) { const [x, y] = spot(r, 0.42); put(c, x, y, r() * 6, () => butt(c, r)) } specks(c, r, 26, ['#5a5349', '#8d8576', '#3a352e'], [1, 3.4], 0.42) },
   wrappers(c, r) {
-    for (let i = 0; i < 4; i++) { const [x, y] = spot(r, 0.32); put(c, x, y, r() * 6, () => wrapper(c, r, HUES[Math.floor(r() * HUES.length)], 95 + r() * 55, 48 + r() * 34)) }
+    const [x, y] = spot(r, 0.16)
+    put(c, x, y, r() * 6, () => wrapper(c, r, HUES[Math.floor(r() * HUES.length)], 106, 59))
     for (let i = 0; i < 3; i++) { const [x, y] = spot(r, 0.38); put(c, x, y, r() * 6, () => butt(c, r)) }
   },
   paper(c, r) {
-    for (let i = 0; i < 3; i++) {
-      const [x, y] = spot(r, 0.24), news = i === 0, w = news ? 250 : 70 + r() * 70, h = news ? 175 : 95 + r() * 40
+    for (let i = 0; i < 2; i++) {
+      const [x, y] = spot(r, 0.2), news = i === 0, w = news ? 174 : 54, h = news ? 119 : 83
       put(c, x, y, r() * 6, () => {
-        resting(c, true); c.fillStyle = news ? '#cfc9b8' : i === 1 ? '#e6e2d6' : '#d9d2a8'; rag(c, r, w, h, news ? 9 : 5); c.fill(); resting(c, false)
+        resting(c, true); c.fillStyle = news ? '#bcb59f' : '#cfcbbc'; rag(c, r, w, h, news ? 9 : 5); c.fill(); resting(c, false)
         c.save(); rag(c, r, w * 0.96, h * 0.96, 2); c.clip(); c.fillStyle = 'rgba(45,42,38,.55)'
         if (news) for (let k = 0; k < 4; k++) for (let l = 0; l < 17; l++) { if (l < 4 && k < 2) continue; c.fillRect(-w * 0.45 + k * w * 0.235, -h * 0.44 + l * h * 0.053, w * (0.16 + r() * 0.045), 2.4) }
         else for (let l = 0; l < 8; l++) c.fillRect(-w * 0.38, -h * 0.4 + l * h * 0.1, w * (0.4 + r() * 0.35), 3)
@@ -69,15 +86,19 @@ const DRAW: Record<Scrap, (c: C, r: () => number) => void> = {
     }
   },
   cups(c, r) {
-    for (let i = 0; i < 2; i++) { const [x, y] = spot(r, 0.3); put(c, x, y, r() * 6, () => { resting(c, true); c.fillStyle = i ? '#ddd6c8' : '#e9e7e0'; c.beginPath(); c.moveTo(-52, -24); c.lineTo(48, -42); c.quadraticCurveTo(58, 0, 48, 42); c.lineTo(-52, 24); c.closePath(); c.fill(); resting(c, false); creases(c, r, 110, 80, 6); c.fillStyle = i ? '#9a5a30' : '#2f7d62'; c.beginPath(); c.moveTo(-20, -28); c.lineTo(20, -35); c.lineTo(20, 35); c.lineTo(-20, 28); c.fill() }) }
-    { const [x, y] = spot(r, 0.34); put(c, x, y, 0, () => { resting(c, true); c.fillStyle = '#edebe5'; c.beginPath(); c.arc(0, 0, 43, 0, 7); c.fill(); resting(c, false); c.strokeStyle = 'rgba(90,86,80,.5)'; c.lineWidth = 3; for (const q of [38, 30]) { c.beginPath(); c.arc(0, 0, q, 0, 7); c.stroke() } c.fillStyle = '#5a554d'; c.beginPath(); c.arc(0, -20, 4, 0, 7); c.fill() }) }
-    { const [x, y] = spot(r, 0.36); put(c, x, y, r() * 6, () => { c.strokeStyle = '#d8463c'; c.lineWidth = 5.5; c.lineCap = 'round'; resting(c, true); c.beginPath(); c.moveTo(-100, 0); c.lineTo(55, 0); c.lineTo(98, 22); c.stroke(); resting(c, false) }) }
+    const [x, y] = spot(r, 0.15)
+    put(c, x, y, r() * 6, () => {
+      resting(c, true); c.fillStyle = '#d0c8b7'; c.beginPath(); c.moveTo(-52, -24); c.lineTo(48, -42); c.quadraticCurveTo(58, 0, 48, 42); c.lineTo(-52, 24); c.closePath(); c.fill(); resting(c, false)
+      creases(c, r, 110, 80, 6); c.fillStyle = '#557664'; c.beginPath(); c.moveTo(-20, -28); c.lineTo(20, -35); c.lineTo(20, 35); c.lineTo(-20, 28); c.fill()
+    })
     specks(c, r, 12, ['#7a5a3a', '#d9d4c6'], [1.5, 5], 0.4)
   },
   plastic(c, r) {
-    const inks = ['215,219,221', '58,106,150', '38,39,43']
-    for (let i = 0; i < 3; i++) { const [x, y] = spot(r, 0.24), w = 170 + r() * 90, h = 120 + r() * 60; put(c, x, y, r() * 6, () => { resting(c, true); c.fillStyle = `rgba(${inks[i]},.93)`; rag(c, r, w, h, 34); c.fill(); resting(c, false); creases(c, r, w, h, 22, 0.34) }) }
-    for (let i = 0; i < 5; i++) { const [x, y] = spot(r, 0.4); put(c, x, y, r() * 6, () => wrapper(c, r, HUES[Math.floor(r() * HUES.length)], 52, 38)) }
+    const [x, y] = spot(r, 0.15), w = 150 + r() * 50, h = 94 + r() * 38
+    put(c, x, y, r() * 6, () => {
+      resting(c, true); c.fillStyle = 'rgba(92,112,124,.8)'; rag(c, r, w, h, 38); c.fill(); resting(c, false)
+      creases(c, r, w, h, 18, 0.24)
+    })
   },
   cartons(c, r) {
     for (let i = 0; i < 2; i++) { const [x, y] = spot(r, 0.1), w = 430 - i * 170, h = 300 - i * 90; put(c, x, y, (r() - 0.5) * 1.2 + i, () => {
@@ -89,10 +110,11 @@ const DRAW: Record<Scrap, (c: C, r: () => number) => void> = {
     }) }
   },
   sweepings(c, r) {
-    for (let i = 0; i < 16; i++) { const [x, y] = spot(r, 0.3); cloud(c, x, S / 2 + (y - S / 2) * 0.6, 40 + r() * 60, '104,86,62', 0.42) }
-    specks(c, r, 420, ['#6b5538', '#4d3b26', '#8c7a55', '#7d6a3c', '#39301f', '#a08d64'], [1.2, 7], 0.42, 0.7)
-    for (let i = 0; i < 26; i++) { const [x, y] = spot(r, 0.38); put(c, x, S / 2 + (y - S / 2) * 0.7, r() * 6, () => { c.fillStyle = ['#7a5f2f', '#94783f', '#5d4826', '#6f7436'][i % 4]; c.beginPath(); c.ellipse(0, 0, 16 + r() * 12, 6 + r() * 5, 0, 0, 7); c.fill(); c.strokeStyle = 'rgba(40,28,12,.5)'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(-24, 0); c.lineTo(24, 0); c.stroke() }) }
-    for (let i = 0; i < 9; i++) { const [x, y] = spot(r, 0.36); put(c, x, S / 2 + (y - S / 2) * 0.7, r() * 6, () => (i % 3 ? wrapper(c, r, HUES[i % HUES.length], 40 + r() * 34, 28 + r() * 18) : butt(c, r))) }
+    specks(c, r, 180, ['#6b5538', '#4d3b26', '#8c7a55', '#7d6a3c', '#39301f', '#a08d64'], [1.2, 8], 0.42, 0.55)
+    for (let i = 0; i < 14; i++) {
+      const [x, y] = spot(r, i < 5 ? 0.16 : 0.37)
+      put(c, x, S / 2 + (y - S / 2) * 0.62, r() * 6.28, () => fallen(c, r))
+    }
   },
   dust(c, r) {
     for (let i = 0; i < 46; i++) { const x = S * (0.14 + r() * 0.72), y = S / 2 + (r() - 0.5) * S * 0.42 * (0.4 + r() * 0.6); cloud(c, x, y, 34 + r() * 62, r() < 0.5 ? '150,128,98' : '136,115,87', 0.15 + r() * 0.12) }

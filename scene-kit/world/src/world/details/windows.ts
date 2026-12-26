@@ -1,6 +1,6 @@
 import { downpipe } from '../roofs'
 import { Skin, type RGB } from '../shapes'
-import { dice, on, spare, type Site } from './front'
+import { close, dice, on, spare, type Site } from './front'
 import { console_ } from './mouldings'
 import { F, cloth, dim, metal, trim, type Paint } from './pen'
 import { flowerBox } from './plants'
@@ -38,6 +38,18 @@ function headOf(t: Site, f: number, floors: number): Head {
 /** Barred windows on the ground floor, where the picture has none. */
 const BARS: Record<string, number> = { es: 0.6, mx: 0.75, br: 0.7, it: 0.4, gr: 0.4, tr: 0.35, in: 0.6, cn: 0.5, us: 0.12 }
 
+/** Outer joinery inside the opening, measured in hundredths like pictured.EDGE.
+ * Leave the moving sash and meeting rails with the recessed glass: their position
+ * shifts with the eye. Only the fixed box around them sits at the wall face. */
+const BOX_FRAME: Record<string, [number, number, number]> = {
+  'nl-sash-green': [8.5, 4.5, 4], 'nl-twelve': [8, 5, 5], 'nl-mansion': [8, 5, 5],
+  'nl-picture': [2.5, 4, 4], 'nl-bedroom': [3.5, 5, 5], 'nl-thirties': [3.5, 4, 5], 'nl-school': [5, 6, 6],
+  'sash-6': [8, 4.5, 5], 'sash-6b': [8, 4.5, 5], 'sash-8': [8, 4.5, 5], 'sash-low': [8, 4.5, 5],
+  'gb-georgian': [7, 7, 6], 'gb-twelve': [8, 4.5, 5], 'casement-white': [5, 4, 4],
+  'tilt-grey': [6, 6, 6], 'slide-alu': [4, 5, 5], 'in-tinted': [5, 5, 6], 'in-uPVC': [4, 4, 4],
+  'in-wood-bars': [6, 6, 5], 'jp-ky-modern': [6, 5, 4], 'jp-ky-mushiko': [7, 16, 14],
+}
+
 /** Window sills: height, how far they stick out, how far they run past the window. sheet: folded metal; moulded: a profile; brick: on edge; plain: a slab with a drip groove */
 type Sill = ['sheet' | 'moulded' | 'brick' | 'plain', number, number, number]
 const SILL: Record<string, [Sill, Sill]> = {
@@ -59,10 +71,14 @@ export function windows(t: Site) {
   const barred = p.rand(422) < (BARS[p.code] ?? 0) && !pic.barred, [how, sh, so, se] = (SILL[p.code] ?? SILL.de)[p.hood === 'old' ? 0 : 1], brick = how === 'brick' && made === 'brick'
   // Aluminium and steel frames of the East are screwed onto the wall instead of set into it.
   const edge = pic.edge ?? (p.code === 'jp' && region !== 'jp-ky' && !pic.framed ? ([2.5, 3, 3.5] as [number, number, number]) : undefined), proud = made === 'panel' || p.code === 'jp' ? 0.03 : p.hood === 'old' ? 0.055 : 0.04
+  const frame = BOX_FRAME[id]
   for (const f of t.fronts) {
     if (f.office) continue
     on(t, f)
     const near = (f.q.wall?.street ?? 99) < 17
+    // Allow whole rows at up to ten quads per opening. Leave half the remaining
+    // close-up budget for the fixtures and eaves that follow the windows.
+    const rows = frame && f.grade === 2 ? Math.floor(t.tiny / (2 * 60 * Math.max(1, f.b.bays))) : 0
     for (const h of f.holes) {
       // A huge block has spent its share by now: only the storeys near the street go on.
       if (h.off || !spare(t, h.f > 1 ? 0 : 1200)) continue
@@ -71,6 +87,7 @@ export function windows(t: Site) {
       if (layer >= 0 && t.grade > 0 && h.y < 16) {
         if (pic.leaf) leaves(t, layer, h, pic.leaf, seed, roll, !high)
         else if (edge && !(high && proud < 0.035)) surround_(t, layer, h, edge, proud, seed, !high)
+        else if (frame && !edge && !fits && !high && h.f < rows) close(t, () => surround_(t, layer, h, frame, Math.min(proud, so - .005), seed, true))
       }
       /* sill, or the edge of the floor under a window that reaches down to it */
       if (h.rail) { /* a balcony has one */ } else if (tall) { if (up) pen.box(p.hood === 'old' ? st.stone : st.concrete, a - 0.06, b + 0.06, h.y - 0.1, h.y, 0, 0.16, F.Front | F.Bottom | F.Sides) }
@@ -243,7 +260,7 @@ export function drains(t: Site) {
   if (slopes) {
     // At the end of every wall that has a gutter; curved ones have one pipe
     for (const f of t.fronts) {
-      if (!slopes.speed[f.q.edge] || f.q.l < 3 || f.grade === 0 || f.q !== f.q.run.sides[0]) continue
+      if (f.machiya || !slopes.speed[f.q.edge] || f.q.l < 3 || f.grade === 0 || f.q !== f.q.run.sides[0]) continue
       on(t, f)
       const s = f.q.l - 0.16, low = f.b.ground > 0 ? p.min + f.b.ground + 0.1 : p.min
       f.take(s - 0.1, s + 0.1, low, r.eaves)

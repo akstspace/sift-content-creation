@@ -45,16 +45,18 @@ export function impacts(rt, world = rt.world, queue = rt.queue) {
     // energy, even if the script keeps the car moving through it.
     const invMass = h => h.mode !== 'fixed' || h.spec.response === 'fracture' || h.spec.response === 'topple' || h.spec.releaseOnImpact ? 1/h.spec.mass : 0
     const reduced = 1/Math.max(1e-12, invMass(a)+invMass(b))
-    // A glancing hit on a long lever transfers less energy than a central
-    // strike. Kinematic pairs lack solver impulses, so use relative inertia.
-    const transferred = impulse > 0 ? Math.min(impulse, reduced*speed) : reduced*speed
+    // CCD can report contact before the solver applies an impulse. Keep the
+    // event, but don't fund sound or predict a release from closing speed
+    // alone. Only kinematic–fixed and kinematic–kinematic lack a solver response.
+    const driven = a.mode === 'kinematic' || b.mode === 'kinematic'
+    const prescribed = driven && a.mode !== 'dynamic' && b.mode !== 'dynamic'
+    const transferred = prescribed && impulse === 0 ? reduced*speed : Math.min(impulse, reduced*speed)
     const energy = sensor ? 0 : .5*transferred*speed
     // Impulse work at the contact incorporates both translation and spin.
     // Prescribed motion has an external power source. Free bodies can only
     // spend energy lost to the collision; an elastic rebound leaves none.
     const leaving = n.dot(c2.parent().velocityAtPoint(point)) - n.dot(c1.parent().velocityAtPoint(point))
     const lost = .5 * impulse * Math.max(0,speed-leaving)
-    const driven = a.mode === 'kinematic' || b.mode === 'kinematic'
     events.push({ a,b, sensor, time:(rt.tick + (world === rt.world ? 0 : 1))*dt, speed, impulse: sensor ? 0 : impulse,
       energy, dissipated: driven ? energy : Math.min(energy,lost), point:point.toArray(), normal:n.toArray() })
   }

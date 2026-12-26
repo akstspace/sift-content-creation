@@ -2,7 +2,9 @@ import * as THREE from 'three'
 import './style.css'
 import { Frame, drivesOnLeft, haversine, wrapPi, type LatLon } from './geo'
 import { Controls } from './controls'
-import { loadStreet } from './meshes/street'
+import { lampLight, loadStreet } from './meshes/street'
+import { flushSheet } from './meshes/street/atlas'
+import type { LampId } from './meshes/ids'
 import { loadTrees } from './meshes/trees'
 import { GrassField, uLawn } from './meshes/grass'
 import { Pipeline, TIERS, type Quality } from './render'
@@ -22,15 +24,16 @@ import { isoAt } from './world/looks/where'
 import { Sky } from './world/sky'
 import { land } from './world/land'
 import { env } from './world/materials'
-import { Mirror, ripples, stir, waterLook } from './world/water'
-import { configureEffects, fx as lighting, type Effects } from './effects/controls'
+import { Mirror, ripples, settle, setWaterPlace, stir, waterLook } from './world/water'
+import { advanceWaves, configureWaves } from './world/swell'
+import { configureEffects, effectValue, fx as lighting, type Effects } from './effects/controls'
 import { AutoProbe } from './effects/auto-probe'
+import { ShadowCache } from './effects/shadow-cache'
 import { PlanarSurface } from './effects/planar'
 import { ReflectionProbe } from './effects/reflections'
 import { town } from './meshes/vehicles/coat'
 import { chamfer } from './meshes/vehicles/form'
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
-import type { Wet } from './world/types'
 import type { Mode } from './world/roads'
 import { Runner } from './body/runner'
 import { Cyclist } from './body/cyclist'
@@ -81,8 +84,11 @@ const player = new THREE.Group(), runner = new Runner(), cyclist = new Cyclist()
 player.add(camera, runner.group, cyclist.group)
 scene.add(player)
 const sky = new Sky(scene, tier.shadow)
+const staticShadows = new ShadowCache()
+renderer.domElement.addEventListener('webglcontextrestored',staticShadows.reset)
 const pipeline = new Pipeline(renderer, film, studio), lamps = new LampLights()
 let mirror: Mirror | null = null, roadMirror: Mirror | null = null
+let waterX = Infinity, waterZ = Infinity
 const receivers = new Set<PlanarSurface>()
 let autoProbe = new AutoProbe()
 const probePoint = new THREE.Vector3()
@@ -122,7 +128,7 @@ function applyQuality(q: Quality) {
     sky.sun.shadow.bias = -.000045
   }
   scale = Math.min(devicePixelRatio, tier.maxScale)
-  sky.setRange(tier.range)
+  sky.setRange(tier.range, film && !studio)
   sky.setShadow(tier.shadow, tier.shadowFar)
   world?.reach(tier.range, tier.detail)
   crowd.density = tier.life
@@ -141,6 +147,11 @@ let view: View = store.get('view') === 'third' ? 'third' : 'first'
 let pace = 0
 let mode: Mode = 'ride'
 let world: World | null = null
+if (film) {
+  sky.sun.shadow.camera.layers.enable(30)
+  scene.onBeforeRender = (gl, _scene, view) => world?.culling.begin(view,gl.shadowMap.needsUpdate || gl.shadowMap.autoUpdate,scene)
+  scene.onAfterRender = () => world?.culling.restore()
+}
 let roamer: Roamer | null = null
 /** Whether you have been set down in the street yet */
 let landed = false
@@ -182,7 +193,7 @@ let ready: Promise<unknown> | null = null
 // and vehicles request these at setup, before the first rehearsal frame.
 let propsReady: Promise<unknown> | undefined
 function prepareProps() {
-  return propsReady ??= Promise.all([loadSurfaces(renderer, 512, 512, false), loadStreet()])
+  return propsReady ??= Promise.all([loadSurfaces(renderer, tier.texture, tier.relief, false), loadStreet()])
 }
 const pictures = () => (ready ??= (async () => {
   if (!studio) await loadSurfaces(renderer, tier.texture, tier.relief)
@@ -212,6 +223,8 @@ async function enter(p: LatLon) {
     world.onSeats = (id, list) => (list ? crowd.setSeats(id, list) : crowd.dropSeats(id))
     // Buildings may be borrowed from a neighbour, people and animals are those of the place.
     const iso = isoAt(p.lat, p.lon)
+    if (!studio) { setWaterPlace(iso, p.lat); afloat.setPlace(iso) }
+    waterX = waterZ = Infinity
     void crowd.setPlace(iso, { lat: p.lat, lon: p.lon })
     fauna.setPlace(iso, country.code)
     traffic.setPlace(country, drivesOnLeft(p), p)
@@ -501,13 +514,33 @@ function tick(ms: number, draw = true, filmTime?: number) {
     fauna.update(dt, clock, pose.x, pose.z, w.roads, (x, z) => w.cellAt(x, z), (x, z, r) => w.copies.bulky(x, z, r), traffic.cars, [...crowd.walkers.people, ...crowd.walkers.riders])
     if (!studio) {
       lawn(pose.x, pose.z, w)
-      afloat.update(dt, pose.x, pose.z, clock, (x, z) => w.cellAt(x, z) === Cell.Water)
-      lamps.update(dt, clock, sky.night, pose.x + fx * 6, pose.z + fz * 6, (x, z, r) => w.lampsNear(x, z, r))
     }
+    lamps.update(dt, clock, sky.night, pose.x + Math.sin(facing) * 6, pose.z - Math.cos(facing) * 6,
+      (x, z, r) => studio ? [] : w.lampsNear(x, z, r))
+  }
+  // Select local water properties on simulation ticks, including skipped
+  // frames. Only the GPU wave and mirror passes depend on drawing a frame.
+  const wet = !studio && world ? world.waterNear(pose.x, pose.z, 170) : null
+  if (wet) {
+    const cut = Math.hypot(pose.x - waterX, pose.z - waterZ) > 12
+    settle(wet, cut ? 1 : 1 - Math.exp(-dt * .8))
+    waterX = pose.x; waterZ = pose.z
+  } else waterX = waterZ = Infinity
+  advanceWaves(env.uTime.value, studio ? .4 : waterLook.rough.value)
+  if (!studio && world) {
+    const w = world
+    afloat.update(dt, pose.x, pose.z, env.uTime.value, (x, z) => w.cellAt(x, z) === Cell.Water)
   }
   ripples.step(dt)
-  if (draw) {
+  if (draw) try {
+    // Newly built props can allocate more cells after the initial images
+    // decoded. Commit the sheet before *any* camera sees this film frame.
+    if (film) flushSheet()
     renderer.info.reset()
+    world?.culling.reset()
+    // The local reflection cube can see the canal too. Generate the current
+    // surface before the first capture, even immediately after a camera cut.
+    if (wet) stir(renderer)
     if (film && !scene.environment) {
       // On a cold film stage the first capture can bake a black environment
       // and miss the first cascade of shadows. Prime the actual colour/depth
@@ -523,35 +556,31 @@ function tick(ms: number, draw = true, filmTime?: number) {
     autoProbe.update(renderer, scene, camera, filmTime ?? now, probe || quality === 'low' ? 0 : lighting.uReflections.value, film)
     if (probe) probe.update(renderer, scene, camera, probePoint, probeStrength, probeSubject)
     for (const plane of receivers) plane.update(renderer, scene, camera)
-    const wet = world?.waterNear(pose.x, pose.z, 170) ?? null
-    if (wet) { water(wet, 1 - Math.exp(-dt * 0.8)); stir(renderer) }
     if (wet && tier.mirror) {
       mirror ??= new Mirror(Math.round(renderer.domElement.width * tier.mirror), Math.round(renderer.domElement.height * tier.mirror), tier.samples)
       mirror.update(renderer, scene, camera, world!.under)
     }
-    if (world && env.uWetness.value > 0 && quality !== 'low') {
+    if (!studio && world && env.uWetness.value > 0 && quality !== 'low') {
       roadMirror ??= new Mirror(Math.ceil(renderer.domElement.width / 2), Math.ceil(renderer.domElement.height / 2), 0, true)
       roadMirror.update(renderer, scene, camera, world.under)
     } else if (roadMirror) { roadMirror.dispose(); roadMirror = null }
+    // The sun fits both cascades to the camera. Only an unchanged set with
+    // the same lens, pose, light and depth inputs can use the previous atlas.
+    if (studio && renderer.shadowMap.enabled && renderer.shadowMap.type === THREE.PCFShadowMap) {
+      renderer.shadowMap.needsUpdate = !staticShadows.canReuse(scene,camera,sky.sun)
+    } else staticShadows.reset()
     pipeline.render(scene, camera, tier, scale < 1 ? 0.12 : 0, manual && landed)
+  } catch (error) {
+    staticShadows.reset()
+    throw error
+  } finally {
+    // Three skips onAfterRender if a render or a material callback throws.
+    if (film) world?.culling.restore()
   }
   if (!studio) hud(ms, pose, distance)
   if (!film) tune(ms, dt)
 }
 
-/** Canals lie still, rivers run, harbours are choppy; the look changes gradually on the way from one to the other. */
-const WATER: Record<Wet, { rough: number; flow: [number, number]; murk: [number, number, number] }> = {
-  canal: { rough: 0.25, flow: [0.04, 0.01], murk: [0.028, 0.033, 0.018] },
-  river: { rough: 0.5, flow: [0.55, 0.06], murk: [0.05, 0.048, 0.026] },
-  pond: { rough: 0.05, flow: [0, 0], murk: [0.024, 0.034, 0.014] },
-  harbour: { rough: 1, flow: [0.05, 0.05], murk: [0.014, 0.034, 0.03] },
-}
-function water(kind: Wet, k: number) {
-  const w = WATER[kind], ease = (a: number, b: number) => a + (b - a) * k
-  waterLook.rough.value = ease(waterLook.rough.value, w.rough)
-  waterLook.flow.set(ease(waterLook.flow.x, w.flow[0]), ease(waterLook.flow.y, w.flow[1]))
-  waterLook.murk.setRGB(ease(waterLook.murk.r, w.murk[0]), ease(waterLook.murk.g, w.murk[1]), ease(waterLook.murk.b, w.murk[2]))
-}
 
 /** Everybody a driver has to stop for */
 function* about(me: { x: number; z: number }) {
@@ -671,7 +700,27 @@ function hud(ms: number, pose: Pose, distance: number) {
   if (debug && at) void start(at)
   if (!film) requestAnimationFrame((t) => { last = t; requestAnimationFrame(frame) })
   if (debug) Object.assign(window, { gt: {
+    get culling() { return world?.culling },
     prepareProps: studio ? prepareProps : undefined,
+    attachLamp(id: LampId, object: THREE.Object3D) {
+      const sources = lampLight(id)
+      if (sources) lamps.attach(object, sources)
+    },
+    attachBulb(object: THREE.Object3D) {
+      // Imported lantern origins differ. Locate the luminous element on the
+      // actual mesh, before the enclosing group is turned or scaled.
+      object.traverse(part => {
+        if (!(part as THREE.Mesh).isMesh) return
+        const { geometry, material } = part as THREE.Mesh
+        if (Array.isArray(material) || !/_bulb$/.test(material.name)) return
+        if (!geometry.boundingBox) geometry.computeBoundingBox()
+        const centre = geometry.boundingBox!.getCenter(new THREE.Vector3())
+        const { x, y, z } = object.worldToLocal(part.localToWorld(centre))
+        lamps.attach(object, [{ x, y, z, color:0xffc27a, power:.82 }])
+      })
+    },
+    surfaceInputs: { noise: env.uNoise, wetness: env.uWetness, night: env.uNight,
+      anisotropy: Math.min(8, renderer.capabilities.getMaxAnisotropy()) },
     chamfer,
     lighting(mode: 'studio' | 'daylight') {
       if (!studio || indoor === (mode === 'studio')) return
@@ -707,8 +756,10 @@ function hud(ms: number, pose: Pose, distance: number) {
       env.uWind.value = THREE.MathUtils.clamp(wind, 0, 2)
     },
     resetExposure(gain?: number) { pipeline.resetExposure(gain) },
+    waves: configureWaves,
     effects(options: Effects) {
       sky.direct(options)
+      waterLook.rain.value = effectValue(options, 'waterRain')
       sky.setShadowSoftness(configureEffects(options, studio, env.uWetness.value))
     },
     planar(...args: [number, number, number, number, number, number, number, number, number, number]) {

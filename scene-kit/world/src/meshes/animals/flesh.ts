@@ -9,6 +9,8 @@ import * as THREE from 'three'
 export type V3 = [number, number, number]
 /** Section: centre, half width, half height above (or behind, on a leg) and below (in front), squareness (2 is round). */
 export type Ring = [x: number, y: number, z: number, w: number, up: number, dn?: number, e?: number]
+/** Paired outlines in side view; sections can lean independently of the centre line. */
+export type Profile = [halfWidth: number, backY: number, backZ: number, bellyY: number, bellyZ: number][]
 /** What covers the skin */
 export const COVER = { feather: 0, fur: 1, bare: 2, eye: 3, vane: 4, /** feathers with a dark middle and a pale edge */ mottled: 5 } as const
 /** Place on the skin and what it looks like there. Paint functions change the lower half. */
@@ -94,6 +96,28 @@ export class Flesh {
       const a = c[Math.max(0, i - 1)], b = c[Math.min(n - 1, i + 1)], t = unit([b[0] - a[0], b[1] - a[1], b[2] - a[2]]), d = dot(t, X), s = unit([X[0] - t[0] * d, X[1] - t[1] * d, X[2] - t[2] * d])
       T.push(t); S.push(s); U.push(cross(t, s))
     })
+    return this.loft(c, T, S, U, m, o)
+  }
+
+  /** One continuous skin around a bend where the inside and outside have very different lengths. */
+  profile(rows: Profile, o: Pick<LimbOpts, 'bone' | 'paint'>) {
+    const back = new THREE.CatmullRomCurve3(rows.map(([w, y, z]) => new THREE.Vector3(w, y, z)), false, 'catmullrom')
+    const belly = new THREE.CatmullRomCurve3(rows.map(([w, , , y, z]) => new THREE.Vector3(w, y, z)), false, 'catmullrom')
+    // Sample the same stations at both resolutions, including the ones carrying the eyes and bill.
+    const far = this.q < 0.5, n = (rows.length - 1) * (far ? 1 : 3)
+    const c: Cut[] = [], T: V3[] = [], S: V3[] = [], U: V3[] = []
+    for (let i = 0; i <= n; i++) {
+      const b = back.getPoint(i / n), a = belly.getPoint(i / n), h = b.distanceTo(a) * 0.5
+      c.push([0, (b.y + a.y) / 2, (b.z + a.z) / 2, b.x, h, h, 2])
+      const up: V3 = [0, (b.y - a.y) / (2 * h), (b.z - a.z) / (2 * h)]
+      U.push(up); S.push([1, 0, 0]); T.push([0, -up[2], up[1]])
+    }
+    // Keep the authored contours intact beneath the moving thighs at both levels of detail.
+    return this.loft(c, T, S, U, far ? 8 : 24, { ...o, k: 0, cap: [true, true] })
+  }
+
+  private loft(c: Cut[], T: V3[], S: V3[], U: V3[], m: number, o: LimbOpts) {
+    const n = c.length, far = this.q < 0.5
     const base = this.pos.length / 3, id = this.limbs.length, hold: Hold = typeof o.bone === 'number' ? () => [o.bone as number, 0, 0] : o.bone
     let s = 0
     c.forEach((q, i) => {
@@ -110,7 +134,7 @@ export class Flesh {
     for (let i = 0; i + 1 < n; i++) for (let j = 0; j < m; j++) { const a = base + i * row + j, b = a + row; this.idx.push(a, b, a + 1, a + 1, b, b + 1) }
     // Ends are closed by a low dome.
     ;(o.cap ?? [true, true]).forEach((yes, e) => {
-      if (!yes || (far && o.k === 0)) return
+      if (!yes || (far && o.k === 0 && !o.cap)) return
       const i = e ? n - 1 : 0, q = c[i], r = Math.min(q[3], (q[4] + q[5]) / 2) * 0.5 * (e ? 1 : -1), P: V3 = [q[0] + T[i][0] * r, q[1] + T[i][1] * r, q[2] + T[i][2] * r]
       const tip = this.vert(P, [0, 1, 0], s * e + r, 0, e, 0, hold(P[0], P[1], P[2], e), o.k === 0 ? -1 : id), b = base + i * row
       for (let j = 0; j < m; j++) e ? this.idx.push(b + j + 1, b + j, tip) : this.idx.push(b + j, b + j + 1, tip)
@@ -150,17 +174,25 @@ export class Flesh {
   /** One flat feather or finger of a wing from `a` to `b`, `w` wide, lying in the plane of `up`. */
   blade(a: V3, b: V3, w: number, up: V3, bone: number | Hold, paint: Paint, bend = 0, shape: number[] = [0.55, 0.9, 1, 0.85, 0.35]) {
     const t = unit(sub(b, a)), s = unit(cross(t, up)), n = cross(s, t), L = dist(a, b), k = this.q < 0.5 ? [shape[0], shape[2]] : shape
+    return this.vane(k.map((g, i) => { const q = i / (k.length - 1), z = bend * L * q * q; return [-1, 0, 1].map((e) => [a[0] + t[0] * L * q + s[0] * e * g * w * 0.5 + n[0] * (z + (e ? 0 : w * 0.06)), a[1] + t[1] * L * q + s[1] * e * g * w * 0.5 + n[1] * (z + (e ? 0 : w * 0.06)), a[2] + t[2] * L * q + s[2] * e * g * w * 0.5 + n[2] * (z + (e ? 0 : w * 0.06))] as V3) }), bone, paint)
+  }
+  /** Three longitudinal strips of points: edge, shaft, edge. */
+  vane(rows: V3[][], bone: number | Hold, paint: Paint) {
     const from = this.pos.length / 3
-    this.sheet(k.map((g, i) => { const q = i / (k.length - 1), z = bend * L * q * q; return [-1, 0, 1].map((e) => [a[0] + t[0] * L * q + s[0] * e * g * w * 0.5 + n[0] * (z + (e ? 0 : w * 0.06)), a[1] + t[1] * L * q + s[1] * e * g * w * 0.5 + n[1] * (z + (e ? 0 : w * 0.06)), a[2] + t[2] * L * q + s[2] * e * g * w * 0.5 + n[2] * (z + (e ? 0 : w * 0.06))] as V3) }), bone, paint)
+    this.sheet(rows, bone, paint)
     for (let i = from; i < this.pos.length / 3; i += 3) this.mid[i] = this.mid[i + 1] = this.mid[i + 2] = this.at[i * 2 + 3]
     return this
   }
-  eye(p: V3, r: number, out: V3, bone: number, iris: number, both = true) {
+  eye(p: V3, r: number, out: V3, bone: number, iris: number, both = true, depth = 1) {
     for (const e of both ? [1, -1] : [1]) {
-      const c: V3 = [p[0] * e, p[1], p[2]], o = unit([out[0] * e, out[1], out[2]]), s = unit(cross(o, [0, 1, 0])), t = cross(o, s), base = this.pos.length / 3, far = this.q < 0.5, R = far ? 1 : 3, m = far ? 4 : 10
+      const c: V3 = [p[0] * e, p[1], p[2]], o = unit([out[0] * e, out[1], out[2]]), s = unit(cross(o, [0, 1, 0])), t = cross(o, s), base = this.pos.length / 3, far = this.q < 0.5, R = far ? 1 : depth < 1 ? 4 : 3, m = far ? 4 : depth < 1 ? 14 : 10
       for (let i = 0; i <= R; i++) for (let j = 0; j < (i ? m : 1); j++) {
-        const a = (i / R) * 1.35, b = (j / m) * Math.PI * 2, x = Math.sin(a) * Math.cos(b), y = Math.sin(a) * Math.sin(b), z = Math.cos(a), n: V3 = [s[0] * x + t[0] * y + o[0] * z, s[1] * x + t[1] * y + o[1] * z, s[2] * x + t[2] * y + o[2] * z]
-        this.vert([c[0] + n[0] * r, c[1] + n[1] * r, c[2] + n[2] * r], n, x, y, 0, 0, [bone, 0, 0], -1)
+        // A shallow cornea sits flush with the cheek. Sink the dark outer edge into the feathers.
+        const rim = depth < 1 && i === R, a = rim ? Math.PI / 2 : (i / Math.min(3, R)) * 1.35
+        const b = (j / m) * Math.PI * 2, x = Math.sin(a) * Math.cos(b), y = Math.sin(a) * Math.sin(b), z = Math.cos(a)
+        const local = (h: number): V3 => [s[0] * x + t[0] * y + o[0] * h, s[1] * x + t[1] * y + o[1] * h, s[2] * x + t[2] * y + o[2] * h]
+        const q = local(rim ? -0.45 : depth * z), n = depth === 1 ? q : unit(local(z / depth))
+        this.vert([c[0] + q[0] * r, c[1] + q[1] * r, c[2] + q[2] * r], n, x, y, 0, 0, [bone, 0, 0], -1)
       }
       const g = (i: number, j: number) => (i ? base + 1 + (i - 1) * m + (j % m) : base)
       for (let j = 0; j < m; j++) { this.idx.push(base, g(1, j), g(1, j + 1)); for (let i = 1; i < R; i++) this.idx.push(g(i, j), g(i + 1, j), g(i, j + 1), g(i, j + 1), g(i + 1, j), g(i + 1, j + 1)) }

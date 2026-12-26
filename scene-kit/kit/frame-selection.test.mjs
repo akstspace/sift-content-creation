@@ -15,6 +15,8 @@ test('one rejected shader fails its shot even if later frames succeed', () => {
   log('THREE.WebGLProgram: Shader Error 1')
   assert.throws(() => checkShaders(page), /opening: shader compilation failed.*Shader Error 0/)
   assert.doesNotThrow(() => checkShaders(next))
+  next.emit('console',{type:()=> 'warning',text:()=> 'No room on the street sheet for vending'})
+  assert.throws(() => checkShaders(next), /second: No room on the street sheet for vending/)
 })
 
 test('inspection uses zero-based inclusive ranges in simulation order', () => {

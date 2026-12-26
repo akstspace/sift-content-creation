@@ -9,7 +9,7 @@ import { find, library, load, models, suggest } from './load.mjs'
 import { NOISES, MOODS, RATE } from './sound.mjs'
 import { SERVICES, online, captionDuration, ttsLines } from './voice.mjs'
 import { clipRange, inspectRecording } from './recording.mjs'
-import { effectsFor } from './effects.mjs'
+import { effectsFor, solarHour } from './effects.mjs'
 import { validateFinish } from './paint.mjs'
 
 const never = () => { throw new Error('not here') }
@@ -36,9 +36,10 @@ export async function check(path) {
   const n = film.castSlots
   if (film.compass !== undefined && (typeof film.compass !== 'boolean' || (film.compass && film.studio))) errors.push('compass requires a mapped location and a boolean value')
   if (film.foliage !== undefined && typeof film.foliage !== 'boolean') errors.push('foliage must be true or false')
+  if (film.wetness !== undefined && !(Number.isFinite(film.wetness) && film.wetness >= 0 && film.wetness <= 1)) errors.push('wetness must be 0 to 1')
   for (const q of [film, ...film.shots]) {
     if (q.lighting !== undefined && (!film.studio || !['studio', 'daylight'].includes(q.lighting))) errors.push(`${q.id ?? 'film'}: lighting needs a studio set and either 'studio' or 'daylight'`)
-    try { effectsFor(q.effects) } catch (e) { errors.push(`${q.id ?? 'film'}: ${e.message}`) }
+    try { effectsFor(q.effects); if (q.hour !== undefined) solarHour(q.hour) } catch (e) { errors.push(`${q.id ?? 'film'}: ${e.message}`) }
     if (q.exposure !== undefined && !(Number.isFinite(q.exposure) && q.exposure > 0)) errors.push(`${q.id ?? 'film'}: exposure must be a positive gain`)
   }
   if (n !== undefined && (!Number.isInteger(n) || n < 2 || n > 22 || (!film.studio && film.crowd !== 0))) errors.push('castSlots needs an integer from 2 to 22 and either a studio or crowd:0')

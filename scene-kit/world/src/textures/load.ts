@@ -1,15 +1,30 @@
 import * as THREE from 'three'
+import { unpackPicture } from './unpack'
 
 export interface SurfaceMeta { as: 'surface'; m: [number, number]; mean: [number, number, number]; bump?: number; rough?: number }
 export interface OpeningMeta { as: 'opening'; size: [number, number]; aspect: number; glass: number }
 export type Meta = Record<string, SurfaceMeta | OpeningMeta | { as: 'image' | 'cutout'; aspect?: number; cover?: number }>
+
+// Discard the packed entry after creating its reusable compressed Blob.
+const urls = new Map<string,string>()
+export function pictureUrl(key:string) {
+  if (!key.startsWith('webp:')) return key
+  const cached = urls.get(key)
+  if (cached) return cached
+  const pack = (globalThis as { GT_WEBP?:Record<string,string> }).GT_WEBP
+  if (!pack?.[key]) throw new Error(`Missing packed picture: ${key}`)
+  const url = URL.createObjectURL(new Blob([unpackPicture(pack[key])],{type:'image/webp'}))
+  urls.set(key,url)
+  delete pack[key]
+  return url
+}
 
 export function image(url: string): Promise<HTMLImageElement> {
   return new Promise((ok, no) => {
     const i = new Image()
     i.onload = () => ok(i)
     i.onerror = () => no(new Error('A texture could not be decoded'))
-    i.src = url
+    i.src = pictureUrl(url)
   })
 }
 

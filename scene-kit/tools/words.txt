@@ -335,3 +335,61 @@ christ-the-redeemer | Christ the Redeemer | rio de janeiro, corcovado, statue, j
 sydney-opera-house | Sydney Opera House | sails, shells, harbour, concert hall, white, modern | australia, oceania
 moai | Moai, Easter Island statue | rapa nui, stone head, statue, polynesia | chile, oceania
 moai-row | Moai of Ahu Tongariki, fifteen in a row | easter island, rapa nui, stone heads, statues, polynesia, platform | chile, oceania
+tokyo-tower | Tokyo Tower | tokyo, shiba, lattice, broadcast, observation, red, white | japan
+tokyo-skytree | Tokyo Skytree | tokyo, sky tree, sumida, broadcast, observation, lattice | japan
+taipei-101 | Taipei 101 | taipei, xinyi, skyscraper, financial center, bamboo | taiwan
+petronas-twin-towers | Petronas Twin Towers | kuala lumpur, klcc, skybridge, skyscrapers, twin towers | malaysia
+oriental-pearl-tower | Oriental Pearl Tower | shanghai, pudong, lujiazui, tv, observation, spheres | china
+canton-tower | Canton Tower | guangzhou, haizhu, tv, observation, twisted, lattice | china
+osaka-castle | Osaka Castle | osaka, osakajo, keep, fortress, tenshu | japan
+himeji-castle | Himeji Castle | himeji, hyogo, white heron, keep, fortress | japan
+toji-pagoda | Tō-ji Pagoda | toji, to-ji, kyoto, five story, buddhist, temple | japan
+sungnyemun | Sungnyemun Gate | seoul, namdaemun, great south gate, joseon, fortress | south korea, korea
+tiananmen | Tiananmen Gate | beijing, tian'anmen, heavenly peace, forbidden city, imperial | china
+marina-bay-sands | Marina Bay Sands | singapore, skypark, hotel, resort, infinity pool, skyscrapers | singapore
+mysore-palace | Mysore Palace | mysuru, mysore, amba vilas, karnataka, indo-saracenic, royal | india
+vidhana-soudha | Vidhana Soudha | bengaluru, bangalore, karnataka, assembly, legislature, government | india
+humayuns-tomb | Humayun’s Tomb | delhi, new delhi, humayun, mausoleum, mughal, garden, dome | india
+sanchi-stupa | Great Stupa at Sanchi | sanchi, great stupa, madhya pradesh, buddhist, torana, dome | india
+boudhanath-stupa | Boudhanath Stupa | kathmandu, boudha, bodhnath, buddhist, mandala, dome | nepal
+national-martyrs-memorial | National Martyrs’ Memorial | dhaka, savar, jatiyo smriti soudho, liberation war, monument | bangladesh
+burj-al-arab | Burj Al Arab | dubai, jumeirah, hotel, sail, helipad, skyscraper | united arab emirates, uae
+kuwait-towers | Kuwait Towers | kuwait city, water towers, spheres, observation | kuwait
+sheikh-zayed-mosque | Sheikh Zayed Grand Mosque | abu dhabi, grand mosque, marble, domes, minarets, islamic | united arab emirates, uae
+blue-mosque | Blue Mosque | istanbul, sultan ahmed, sultanahmet, ottoman, domes, minarets | turkey, türkiye
+azadi-tower | Azadi Tower | tehran, shahyad, freedom, arch, monument | iran
+ulugh-beg-madrasa | Ulugh Beg Madrasa | samarkand, registan, ulugbek, madrassa, timurid, iwan, mosaic | uzbekistan
+notre-dame | Notre-Dame de Paris | paris, notre dame, cathedral, gothic, rose window, church | france
+louvre-pyramid | Louvre Pyramid | paris, pyramide du louvre, museum, glass, cour napoleon | france
+atomium | Atomium | brussels, expo 58, crystal, atom, spheres, monument | belgium
+st-pauls-cathedral | St Paul’s Cathedral | london, st pauls, saint paul, church, baroque, dome | united kingdom, england, uk
+the-shard | The Shard | london, southwark, london bridge, glass, skyscraper | united kingdom, england, uk
+london-eye | London Eye | london, south bank, thames, millennium wheel, ferris wheel, observation | united kingdom, england, uk
+puerta-de-alcala | Puerta de Alcalá | madrid, alcala, gate, triumphal arch, neoclassical | spain
+belem-tower | Belém Tower | lisbon, belem, torre de belem, manueline, fortress, tagus | portugal
+sagrada-familia | Sagrada Família | barcelona, sagrada familia, basilica, gaudi, church, spires | spain
+st-marks-campanile | St Mark’s Campanile | venice, san marco, st marks, bell tower, piazza | italy
+pantheon | Pantheon | rome, roman, temple, rotunda, oculus, portico, dome | italy
+florence-cathedral | Florence Cathedral | florence, firenze, duomo, santa maria del fiore, brunelleschi, dome, giotto | italy
+berlin-tv-tower | Berlin TV Tower | berlin, fernsehturm, alexanderplatz, observation, broadcast | germany
+victory-column | Berlin Victory Column | berlin, siegessaule, siegessäule, tiergarten, victoria, monument | germany
+st-stephens-cathedral | St Stephen’s Cathedral | vienna, wien, st stephens, stephansdom, gothic, church, spire | austria
+hungarian-parliament | Hungarian Parliament Building | budapest, parliament, orszaghaz, danube, gothic revival, dome | hungary
+stockholm-city-hall | Stockholm City Hall | stockholm, stadshuset, town hall, three crowns, brick tower | sweden
+round-tower | Round Tower | copenhagen, rundetaarn, rundetarn, observatory, brick | denmark
+empire-state-building | Empire State Building | new york, nyc, manhattan, midtown, art deco, skyscraper | usa, united states
+chrysler-building | Chrysler Building | new york, nyc, manhattan, art deco, skyscraper, spire | usa, united states
+cn-tower | CN Tower | toronto, ontario, observation, broadcast, canadian national | canada
+space-needle | Space Needle | seattle, washington, observation, saucer, world fair | usa, united states
+washington-monument | Washington Monument | washington dc, national mall, obelisk, marble, memorial | usa, united states
+lincoln-memorial | Lincoln Memorial | washington dc, national mall, monument, doric, columns | usa, united states
+buenos-aires-obelisk | Obelisk of Buenos Aires | buenos aires, obelisco, 9 de julio, monument | argentina
+monument-to-the-revolution | Monument to the Revolution | mexico city, cdmx, monumento a la revolucion, arch, dome, mausoleum | mexico
+brasilia-cathedral | Cathedral of Brasília | brasilia, catedral metropolitana, modernist, church, hyperboloid | brazil
+gran-torre-santiago | Gran Torre Santiago | santiago, gran torre, costanera center, skyscraper, glass | chile
+huaca-pucllana | Huaca Pucllana | lima, miraflores, adobe, pyramid, ruins, pre-columbian | peru
+tikal-temple-i | Tikal Temple I | tikal, temple 1, great jaguar, maya, pyramid, peten | guatemala
+cairo-tower | Cairo Tower | cairo, gezira, zamalek, nile, lotus, observation | egypt
+hassan-ii-mosque | Hassan II Mosque | casablanca, hassan 2, minaret, moroccan, mosque, atlantic | morocco
+kenyatta-convention-centre | Kenyatta International Convention Centre | nairobi, kicc, conference centre, convention center, tower, amphitheatre | kenya
+auckland-sky-tower | Auckland Sky Tower | auckland, skytower, observation, telecommunications, spire | new zealand

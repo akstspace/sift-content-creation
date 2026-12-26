@@ -7,5 +7,7 @@
   "skinScatter": [1, 0, 2], "rim": [1, 0, 2], "caustics": [1, 0, 2],
   "fogDensity": [0.0016, 0, 0.25], "fogHeight": [20, 0.1, 500], "fogBase": [0, -5000, 5000],
   "reflections": [0.6, 0, 1],
+  "waterRain": [0, 0, 1], "overcast": [0, 0, 1],
+  "waveStrength": [1, 0, 3], "waveSpeed": [1, 0, 3], "waveDirection": [118, -360, 360],
   "volume": [1, 0, 2], "bloom": [1, 0, 2], "bloomThreshold": [1.5, 0.1, 12]
 }

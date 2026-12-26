@@ -201,6 +201,14 @@ const mirror: Recipe = { swap: 32, make(k) {
   if (k.fine) { for (const q of [0.02, -0.12]) k.turn([[0.038, y + q - 0.02], [0.044, y + q - 0.018], [0.044, y + q + 0.018], [0.038, y + q + 0.02]], STEEL, { seg: 20 }); k.wrap('stickers', 0.0392, 1.12, 1.24, 0.4, 2.2, f).grit(0.34) }
 } }
 
+/** Reverse the winding of an indexed sheet without moving its folds or cutouts. */
+function otherSide(g: THREE.BufferGeometry) {
+  const back = g.clone()
+  back.index!.array.reverse()
+  back.computeVertexNormals()
+  return back
+}
+
 /** Two flag banners on bamboo-thin poles in water-filled feet, as every Japanese shop puts out. */
 const nobori: Recipe = { shapes: 2, make(k, _l, shape) {
   const list: [Picture, number][] = shape ? [['jp-soba', 0x1f3f73], ['jp-open', 0xf3efe2]] : [['jp-ramen', 0xc81e1e], ['jp-open', 0xf3efe2]]
@@ -212,10 +220,14 @@ const nobori: Recipe = { shapes: 2, make(k, _l, shape) {
     const g = new THREE.PlaneGeometry(0.58, 1.8, k.far ? 1 : 8, k.far ? 2 : 22), p = g.attributes.position
     for (let j = 0; j < p.count; j++) { const u = p.getX(j) / 0.58 + 0.5, v = 0.5 - p.getY(j) / 1.8; p.setZ(j, Math.sin(v * 5.5 + u * 2.2 + i * 2) * 0.05 * u * (0.3 + v) + Math.sin(u * 9 + v * 3) * 0.008) }
     g.computeVertexNormals()
-    const m = at(x - 0.31, 1.59, 0.01)
-    k.pic(pic, g.clone(), c, m.clone().multiply(at(0, 0, 0.0012)))
-    const f = g.clone().scale(-1, 1, 1), ix = f.index!; void ix
-    k.pic(pic, g.clone().rotateY(Math.PI), c, m)
+    // The print is stored sideways. Fabric width runs along texture V, so flip V on the back for legible type.
+    const uv = g.attributes.uv
+    for (let j = 0; j < uv.count; j++) uv.setXY(j, 1 - uv.getY(j), uv.getX(j))
+    const back = otherSide(g), m = at(x - 0.31, 1.59, 0.01)
+    // The cloth itself stays opaque even when the print is unavailable or filtered out.
+    k.add(g, c, m).add(back, c, m)
+    k.pic(pic, g, c, m.clone().multiply(at(0, 0, 0.0012)))
+    k.pic(pic, back, c, m.clone().multiply(at(0, 0, -0.0012)), [0, 1, 1, -1])
     if (k.fine) for (let j = 0; j < 6; j++) k.box(0.05, 0.02, 0.003, 0, c, x - 0.012, 0.78 + j * 0.33, 0.008).tube([[x - 0.05 - j * 0.1, 2.5, 0.015], [x - 0.05 - j * 0.1, 2.48, 0.014]], 0.012, c, 1, 6)
     k.grit(0.5, 0.5, x)
   })
@@ -242,7 +254,7 @@ const papel: Recipe = { swap: 60, cull: 260, make(k) {
     s.lineTo(b, 0)
     if (k.fine) for (const [hx, hy, r] of [[0, -0.2, 0.062], [-0.11, -0.12, 0.028], [0.11, -0.12, 0.028], [-0.11, -0.3, 0.028], [0.11, -0.3, 0.028], [0, -0.33, 0.022], [0, -0.075, 0.022]]) { const o = new THREE.Path(), c = r > 0.05 ? 16 : 8; for (let q = 0; q <= c; q++) { const a = (q / c) * 6.2832, e = r * (q % 2 ? 0.55 : 1); q ? o.lineTo(hx + Math.cos(a) * e, hy + Math.sin(a) * e) : o.moveTo(hx + e, hy) } s.holes.push(o) }
     const g = new THREE.ShapeGeometry(s, 1), m = at(x, y(x), 0, Math.sin(i * 1.7) * 0.32, 0, Math.sin(i * 2.3) * 0.05 + (x * 0.44) / W * 0.5)
-    k.add(g, f, m).add(new THREE.ShapeGeometry(s, 1).scale(-1, 1, 1).rotateY(Math.PI).scale(1, 1, 1), f, m.clone().multiply(at(0, 0, -0.001)))
+    k.add(g, f, m).add(otherSide(g), f, m)
   }
 } }
 
@@ -270,7 +282,10 @@ const cones: Recipe = { make(k) {
   for (const x of [-w, 0, w]) k.box(0.36, 0.03, 0.36, 0.008, { color: 0x1c1d1f, rough: 0.8 }, x, 0.015, 0).turn([[0.15, 0.028], [0.145, 0.045], [0.03, 0.68], [0.026, 0.7], [0, 0.7]], red, { x, seg: 28 }).turn([[0.1205, 0.2], [0.0905, 0.36]], WHITE, { x, seg: 28 }).turn([[0.0765, 0.44], [0.0565, 0.55]], WHITE, { x, seg: 28 }).grit(0.46, 0.46, x)
   for (const s of [0, 1]) for (let i = 0, n = k.far ? 4 : 8; i < n; i++) k.tube([[-w * (1 - s) + (i / n) * w, 0.64 - s * 0.008, 0], [-w * (1 - s) + ((i + 1) / n) * w, 0.64 - s * 0.008, 0]], 0.017, { color: i % 2 ? 0x17181a : 0xf2bd16, rough: 0.45 }, 1, 12)
   for (const x of [-w, 0, w]) k.turn([[0.03, 0.62], [0.042, 0.625], [0.042, 0.66], [0.03, 0.665]], { color: 0x17181a, rough: 0.5 }, { x, seg: 20 })
-  k.box(0.62, 0.17, 0.012, 0.003, { color: 0xf5bd18, rough: 0.4 }, -w / 2, 0.53, -0.022).card('jp-work', 0.6, 0.165, front(-w / 2, 0.53, -0.0288), { color: 0xf5bd18, rough: 0.4 })
+  const board = { color: 0xf5bd18, rough: 0.4 }
+  k.box(0.62, 0.17, 0.012, 0.003, board, -w / 2, 0.53, -0.022)
+    .card('jp-work', 0.6, 0.165, front(-w / 2, 0.53, -0.0288), board)
+    .card('jp-work', 0.6, 0.165, at(-w / 2, 0.53, -0.0152), board)
   if (k.fine) for (const x of [-0.24, 0.24]) k.tube([[-w / 2 + x, 0.61, -0.02], [-w / 2 + x, 0.655, -0.012]], 0.002, GREY_WOOD, 1, 4)
 } }
 

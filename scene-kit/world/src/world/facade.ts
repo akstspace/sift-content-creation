@@ -40,16 +40,18 @@ const HEAD = /* glsl */ `
   varying vec2 vFac; varying vec3 vPos, vNw; varying float vHigh;
   flat varying vec4 vLen, vA, vB, vE;
   float hash1(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
-  vec2 gSide, gSideAt; float gDim; vec3 gFace; float gRough, gMetal, gSun, gGlass; vec2 gSlope, gSlopeUv; vec3 gGlow;
+  vec2 gDx, gDy, gSide, gSideAt; float gDim; vec3 gFace; float gRough, gMetal, gSun, gGlass; vec2 gSlope, gSlopeUv; vec3 gGlow;
 
   /** Look into a box room through a point q (metres from the window centre) along t (metres sideways per metre deep). */
-  vec3 room(vec2 q, vec2 t, vec2 size, float deep, int which, vec2 dx, vec2 dy, bool shop) {
+  vec3 room(vec2 q, vec2 t, vec2 size, float deep, int which, vec2 dx, vec2 dy, float eyeDepth, float F, out vec2 uv, out float travel) {
     vec2 far = (size * .5 - q * sign(t)) / max(abs(t), vec2(1e-4));
     float s = clamp(min(min(far.x, far.y), deep), 0., deep);
     vec2 h = q + t * s;
-    float F = deep * (shop ? .82 : 1.25);
+    travel = s / deep;
     vec2 scale = (F / (F + s)) / size;
-    vec2 uv = .5 + h * scale;
+    uv = .5 + h * scale;
+    // Adjacent eye rays diverge with distance, particularly at a shop door.
+    scale *= 1. + s / eyeDepth;
     // On a side wall a step across the window changes depth, not lateral position.
     // Project the pixel footprint onto that face before choosing a mip level.
     vec2 ds = vec2(0.);
@@ -63,35 +65,66 @@ const HEAD = /* glsl */ `
     return textureGrad(uRooms, vec3(clamp(uv, .004, .996), float(which)), gx, gy).rgb;
   }
 
-  /**
-   * What a pane mirrors: the houses across the street with the sky above them. There is no picture of them, but a row
-   * of fronts of different heights and colours at the right distance moves past the way a real one does.
-   * at is the place on the wall in metres, r the mirrored line of sight (x along the wall, y up, z out of it).
-   */
-  vec3 across(vec2 at, vec3 r, vec3 L) {
-    float up = clamp(r.y, 0., 1.);
-    vec3 sky = mix(uHorizon, uZenith, 1. - pow(1. - up, 2.4)) * mix(1., .9, uNight);
-    float D = 15., t = D / max(r.z, .06); vec2 p = at + r.xy * t;
-    float k = floor(p.x / 7.3 + sin(floor(p.x / 29.)) * .3), h = 8. + 9. * hash1(vec2(k, 5.1)), tone = hash1(vec2(k, 8.7));
-    vec3 wall = mix(vec3(.2, .1, .07), vec3(.46, .42, .35), smoothstep(.25, .8, tone)) * (uHorizon * .34 + uSunCol * .9 * max(0., -L.z) * (1. - uNight));
-    vec2 c = vec2(fract(p.x / 2.43) - .5, fract(p.y / 3.3) - .5), w = fwidth(p) / vec2(2.43, 3.3);
-    vec2 edge = vec2(.24, .31) - abs(c);
-    vec2 pane = smoothstep(-w - .002, w + .002, edge);
-    float hole = pane.x * pane.y * clamp(1.4 - max(w.x, w.y) * 3., 0., 1.);
-    wall = mix(wall, vec3(.03, .035, .04) + uHorizon * .1, hole);
-    wall = mix(wall, mix(uHorizon * .22, uSunCol * .3 * max(L.y, 0.) + uHorizon * .12, .5), smoothstep(-.5, .5, -p.y));
-    float soft = fwidth(p.y) + .3;
-    return mix(sky, wall, smoothstep(-soft, soft, h - p.y) * (1. - smoothstep(40., 90., t)));
+  vec3 skyGradient(float up) {
+    return mix(uHorizon, uZenith, 1. - pow(1. - clamp(up, 0., 1.), 3.2));
+  }
+
+  /** One virtual street shared by parallel panes. shift is the trip in to the glass,
+   * r the reflected ray in wall axes, d the distance back out through the reveal. */
+  vec3 across(vec2 shift, vec3 r, vec3 L, float d, float eyeDepth) {
+    // Match the dome's daylight range. The direct specular lobe supplies the solar disc.
+    vec3 sun = uSunCol * (1. - uNight);
+    vec3 sky = skyGradient(r.y) * (1.6 - .6 * uNight) + sun * (1.8 * pow(max(0., dot(r, L)), 32.));
+    float D = 15., t = (D + d) / max(r.z, .035);
+    vec2 p = shift + r.xy * t;
+    // The packed normal is constant along a frontage. Wall UVs run opposite to sash UVs.
+    vec3 n = normalize(vNw);
+    p.x = dot(vPos.xz, vec2(n.z, -n.x)) + (vA.x >= 8. ? -p.x : p.x);
+    p.y += vHigh;
+    // Project the pixel through both legs of the trip. Differentiating p would
+    // also pick up discontinuities in the pane normal and the opening mask.
+    vec2 footprint = (abs(gDx) + abs(gDy)) * (1. + (D + 2. * d) / eyeDepth) + .0025 * t;
+    float k = floor(p.x / 7.3), tone = hash1(vec2(k, 8.7));
+    vec3 light = uHorizon * .32 + sun * max(0., -L.z);
+    vec3 wall = mix(vec3(.18, .092, .06), vec3(.55, .51, .44), smoothstep(.16, .86, tone)) * light;
+    vec2 grid = vec2(7.3 / (2. + floor(tone * 3.)), 3. + .55 * tone);
+    float h = grid.y * (2. + floor(4. * hash1(vec2(k, 5.1)))) + .48;
+    vec2 bay = vec2(p.x - k * 7.3, p.y) / grid;
+    vec2 w = footprint / grid, edge = vec2(.24, .31) - abs(fract(bay) - .5);
+    vec2 pane = smoothstep(-.6 * w, .6 * w, edge);
+    float detail = 1. - smoothstep(.2, .85, max(w.x, w.y));
+    float hole = mix(.30, pane.x * pane.y, detail);
+    float lit = mix(.18, smoothstep(.62, .98, hash1(floor(bay) + vec2(k * 5., 17.))), detail);
+    wall = mix(wall, uHorizon * .065 + vec3(.68, .34, .12) * lit * uNight, hole);
+    // Soften the steps at party walls as well as the horizontal roof edges.
+    // At a grazing angle the street still has a dark band below the roofline.
+    float soft = .16 + .6 * footprint.y;
+    vec3 row = mix(sky, wall, smoothstep(-soft, soft, h - p.y));
+    vec3 distant = mix(light * vec3(.25, .21, .17), sky, smoothstep(6. - soft, 17. + soft, p.y));
+    float seam = 3.65 - abs(p.x - k * 7.3 - 3.65);
+    float resolved = smoothstep(0., .6 * footprint.x, seam) * (1. - smoothstep(1.5, 6., footprint.x));
+    row = mix(distant, row, resolved * (1. - smoothstep(45., 110., t)));
+    // A downward ray can hit the pavement or the darker carriageway first.
+    float ground = (vHigh + shift.y) * r.z / max(.001, -r.y) - d;
+    float road = smoothstep(1.65, 2.55, min(ground, D - ground));
+    vec3 street = (uHorizon * .18 + sun * .16 * max(L.y, 0.)) * (1. - road * (.53 + .18 * uWetness));
+    return mix(row, street, smoothstep(-soft, soft, -p.y));
+  }
+
+  vec4 sash(int layer, vec2 uv, vec2 dx, vec2 dy) {
+    return layer < ${OPENINGS} ? textureGrad(uOpen, vec3(uv, float(layer)), dx, dy) : textureGrad(uShops, vec3(uv, float(layer - ${OPENINGS})), dx, dy);
   }
 
   /** Paint one opening. q is the position from its centre, hs half its size, layer its picture. Returns false outside. */
   bool opening(vec2 q, vec2 hs, int layer, float id, float depth, vec3 V, vec3 L, float w, int roomKind, vec2 roomSize, inout vec3 base) {
     if (abs(q.x) > hs.x || abs(q.y) > hs.y) return false;
-    vec2 dx = dFdx(vFac), dy = dFdy(vFac);
-    float close = clamp(1.6 - min(length(vec2(dx.x, dy.x)), length(vec2(dx.y, dy.y))) * 22., 0., 1.);
+    vec2 pixel = (abs(gDx) + abs(gDy)) / hs;
+    float reveal = 1. - smoothstep(.10, .38, max(pixel.x, pixel.y));
+    float close = 1. - smoothstep(.018, .075, w);
     // The frame sits back in the wall: slide the lookup along the line of sight; missing it means looking at the side of the hole.
-    vec2 t = -V.xy / max(V.z, .12);
-    float d = depth * close;
+    vec2 t = -V.xy / max(V.z, .025);
+    float eyeDepth = max(.04, length(cameraPosition - vPos) * V.z);
+    float d = depth * reveal;
     vec2 p = q + t * d;
     vec2 over = abs(p) - hs;
     if (over.x > 0. || over.y > 0.) {
@@ -103,8 +136,10 @@ const HEAD = /* glsl */ `
       gSide = post ? vec2(-sign(t.x), 0.) : vec2(0., -sign(t.y));
       gSideAt = h - q + (post ? vec2(sign(t.x) * s, 0.) : vec2(0., sign(t.y) * s));
       // The sun has to get in past the opposite edge; corners at the back are dark.
-      gSun = L.z > 0. ? smoothstep(-.01, .01, post ? min(in1.y, dot(gSide, L.xy)) : min(in1.x, dot(gSide, L.xy))) : 0.;
-      gDim = mix(1., .55, s / d) * (post ? 1. : gSide.y > 0. ? 1. : .8);
+      gSun = L.z > 0. ? smoothstep(-.01 - w, .01 + w, min(in1.x, in1.y)) : 0.;
+      float corner = post ? hs.y - abs(h.y) : hs.x - abs(h.x);
+      gDim = mix(1., .51, s / d) * (post ? 1. : gSide.y > 0. ? 1. : .74);
+      gDim *= .62 + .38 * smoothstep(0., .065 + w, min(corner, d - s));
       gSlope = vec2(0.);
       return true;
     }
@@ -112,40 +147,93 @@ const HEAD = /* glsl */ `
     vec2 s = p + L.xy / max(L.z, .05) * d;
     vec2 in2 = hs - abs(s);
     gSun = L.z > 0. ? smoothstep(-.012 - w * .5, .012 + w * .5, min(in2.x, in2.y)) : 0.;
-    vec2 uv = p / hs * .5 + .5;
+    vec2 dx = gDx * (1. + d / eyeDepth), dy = gDy * (1. + d / eyeDepth);
     // Walls count bays right to left. Standalone faces (sashes, oriels and
     // projecting frame pieces) count from the left edge of the picture.
-    if (vA.x >= 8.) uv.x = 1. - uv.x;
-    vec4 c = layer < ${OPENINGS} ? textureGrad(uOpen, vec3(uv, float(layer)), dx / (hs * 2.), dy / (hs * 2.)) : textureGrad(uShops, vec3(uv, float(layer - ${OPENINGS})), dx / (hs * 2.), dy / (hs * 2.));
-    float frame = smoothstep(.25, .75, c.a);
+    vec2 toUV = vec2(vA.x >= 8. ? -.5 : .5, .5) / hs;
+    vec2 uv = .5 + p * toUV;
+    vec4 c = sash(layer, uv, dx * toUV, dy * toUV);
+    // At a distance the mip's alpha is the area of frame in this pixel.
+    float frame = mix(c.a, smoothstep(.25, .75, c.a), close);
     vec2 edge = hs - abs(p);
-    float shade = mix(1., .55 + .45 * smoothstep(0., .14, min(edge.x, hs.y - p.y)), close * step(.001, depth));
+    float contact = 1. - smoothstep(0., .045 + w, min(edge.x, edge.y));
+    float shade = mix(1., .63 + .37 * smoothstep(0., .14, min(edge.x, hs.y - p.y)) - .19 * contact, close * step(.001, depth));
+    vec4 fleck = textureGrad(uNoise, p * .37 + id, dx * .37, dy * .37) - .5;
+    vec3 jamb = vA.x >= 8. ? base * .26 : vec3(.045);
+    base = c.rgb * shade;
+    gRough = .54 + fleck.a * .22;
+    gSlope = fleck.rg * .07;
+    if (frame == 1.) return true;
     // Behind the glass
     float h1 = hash1(vec2(id, 3.7)), h2 = hash1(vec2(id, 9.1)), h3 = hash1(vec2(id, 21.3));
-    bool drawn = roomKind == 0 && fract(h1 * 7.31) > .5; // curtains and blinds hang right behind the glass
+    float arrangement = hash1(vec2(id, 12.6)), exposure = hash1(vec2(id, 32.4));
+    bool shopRoom = roomKind == 2, officeRoom = roomKind == 1;
+    bool drawn = roomKind == 0 && arrangement > .61;
     int which = roomKind == 1 ? ${pick('office')} : roomKind == 2 ? ${ROOM_KINDS.shop[0]} + gTrade : drawn ? ${pick('drawn')} : ${pick('home')};
-    float deep = drawn ? .5 : roomKind == 0 ? 3.6 : roomKind == 2 ? min(3.2, roomSize.x * .55) : 5.;
-    vec3 in3 = room(p, t, roomSize, deep, which, dx, dy, roomKind == 2);
-    float on = step(roomKind == 2 ? .12 : roomKind == 1 ? .38 : .5, h2);
-    float day = roomKind == 2 ? .26 : roomKind == 1 ? .13 : drawn ? .16 : .055;
-    vec3 lamp = roomKind == 1 ? vec3(1., .95, .86) : mix(vec3(1., .72, .42), vec3(1., .86, .66), h3);
-    // Two panes give back about a tenth of what is in front of them, nearly everything at a slant.
-    vec2 pane = floor(uv * vec2(2., 3.));
-    vec2 lean = vec2(hash1(pane + id), hash1(pane.yx + id * 1.7)) - .5;
-    vec4 fleck = textureGrad(uNoise, p * .37 + id, dx * .37, dy * .37) - .5;
-    vec2 bend = (lean * .035 + fleck.rg * .05) * (roomKind == 1 ? .35 : 1.);
-    vec3 mir = normalize(vec3(-V.x + bend.x, -V.y + bend.y, max(V.z, .03)));
-    float fres = .1 + .9 * pow(1. - clamp(V.z, 0., 1.), 5.);
+    float deep = drawn ? .14 : (shopRoom ? min(4., roomSize.x * .68) : officeRoom ? 5. : 3.6) * (.8 + .4 * h3);
+    float F = drawn ? 1.8 : deep * ((shopRoom ? .72 : .96) + .51 * arrangement);
+    // Let the eye look down to the actual floor through full-height shop glass.
+    // Vary the position of the opening within the room, keeping all corners inside.
+    vec2 slack = max(vec2(0.), roomSize * .5 - hs);
+    vec2 origin = p + slack * vec2((arrangement - .5) * 1.42, shopRoom ? -.94 : -.18);
+    vec2 hit; float travel;
+    vec3 in3 = room(origin, t, roomSize, deep, which, dx, dy, eyeDepth + d, F, hit, travel);
+    // A small opening lights less of the room. Use the actual glazed area,
+    // including the frame, shutters and bars in the opening picture.
+    float aperture = openA(layer).z * 4. * hs.x * hs.y / (roomSize.x * roomSize.y);
+    float day = (shopRoom ? .22 : officeRoom ? .13 : drawn ? .18 : .085) * (1.45 - .9 * travel);
+    vec3 daylight = mix(uHorizon, uZenith, .32) * 1.35 + uSunCol * (.55 * max(0., L.z) * (1. - uNight));
+    vec3 ambient = daylight * day * mix(.58, 1.3, smoothstep(.025, .42, aperture));
+    // The light pool follows the room surface, so it moves behind the mullions.
+    vec2 delta = (hit - vec2(.29 + .42 * arrangement, .56 + .25 * h3)) * vec2(shopRoom ? 4. : 3., 3.4);
+    float pool = 1. / (1. + dot(delta, delta));
+    float source = smoothstep(.56, .94, in3.g) * smoothstep(.48, .79, hit.y);
+    float occupied = step(shopRoom ? .13 : officeRoom ? .54 : .45, h2);
+    // Stagger switching separately from bulb strength and colour. Shops,
+    // working offices and a few home lamps are visible in daylight too.
+    float dusk = smoothstep(.04 + .38 * h2, .54 + .23 * h2, uNight);
+    float taskLight = shopRoom ? .24 : officeRoom ? .11 : .09 * smoothstep(.83, .96, h2);
+    float power = occupied * mix(taskLight, shopRoom ? 1.48 : 1.12, dusk) * (.42 + 1.4 * exposure * exposure);
+    float bulb = hash1(vec2(id, 43.8));
+    vec3 lamp = mix(vec3(1., .43, .14), vec3(.82, .93, 1.), officeRoom ? .62 + .38 * bulb : shopRoom ? bulb : bulb * bulb);
+    in3 *= ambient + lamp * power * (.32 + 1.38 * pool + 2.1 * source);
+    // Part-lowered shades lie on a second plane just inside the sash.
+    if (!shopRoom && !drawn && arrangement < .28) {
+      float y = p.y + t.y * .075;
+      float blind = smoothstep(-w, w, y - hs.y * (.12 + 2.8 * arrangement));
+      float slat = 1. - .24 * (1. - smoothstep(.006, .03, w)) * smoothstep(.64, .98, fract(y / .047));
+      in3 = mix(in3, (.44 * ambient + .17 * lamp * power) * slat, blind);
+    }
+    // A slight bow across the sheet, with finer ripples on older glass.
+    vec2 bend = ((vec2(h1, h3) - .5) * .013 + (p / hs) * .009 * (exposure - .5) + fleck.rg * .012 * close) * (officeRoom ? .35 : 1.);
+    vec3 paneNormal = normalize(vec3(bend, 1.)), mir = reflect(-V, paneNormal);
+    float fres = mix(officeRoom ? .15 : .095, 1., pow(1. - clamp(dot(V, paneNormal), 0., 1.), 5.));
     gGlass = 1. - frame;
     // Dust catches on the lower seals, more on neglected streets. It cuts the
     // reflected light as well as roughening the surface, never the frame.
     float dust = close * (.3 + .7 * uGrime) * (1. - smoothstep(0., .14, min(edge.x, p.y + hs.y))) * (.6 + fleck.b);
-    gGlow += across(vFac, mir, L) * fres * gGlass * (1. - dust * .55);
-    in3 *= 1. - fres;
-    gGlow += in3 * (day * (1. - uNight) + lamp * uNight * (on * (roomKind == 0 ? .35 + .75 * h3 : .9) + .012)) * (1. - frame);
-    base = mix(vec3(.012) + vec3(.09, .075, .054) * dust, c.rgb * shade, frame);
-    gRough = mix(.045 + dust * .42, .54 + fleck.a * .22, frame);
-    gSlope = mix(bend, fleck.rg * .07, frame);
+    float seat = .016 * close, glassDepth = d + seat;
+    vec3 reflection = across(t * glassDepth, mir, L, glassDepth, eyeDepth);
+    // The reflected ray can catch the back of a glazing bar or the far jamb.
+    // Reuse the actual sash mask so the return follows even irregular joinery.
+    vec2 back = mir.xy / max(mir.z, .025);
+    vec2 returned = (t + back) * seat;
+    vec2 clearance = hs - abs(p + returned + back * d);
+    float escape = smoothstep(-w, w, min(clearance.x, clearance.y));
+    if (close > 0.) {
+      vec2 through = uv + returned * toUV;
+      escape *= 1. - close * sash(layer, through, dx * toUV, dy * toUV).a;
+    }
+    // When the reveal is too small to trace, keep the average visible area
+    // of the pane. Otherwise a deep window turns into a mirror at a slant.
+    vec2 visible = max(vec2(0.), 1. - abs(t) * depth / (2. * hs));
+    float coverage = mix(visible.x * visible.y, 1., reveal);
+    reflection = mix(uHorizon * .038, reflection, escape);
+    gGlow += mix(in3, reflection, fres) * gGlass * coverage * (1. - dust * .55) * (1. - .32 * contact * close);
+    vec3 pane = vec3(.007, .01, .012) + vec3(.09, .075, .054) * dust;
+    base = mix(mix(jamb, pane, coverage), base, frame);
+    gRough = mix(mix(.88, .045 + dust * .42, coverage), gRough, frame);
+    gSlope = mix(bend, gSlope, frame);
     return true;
   }`
 
@@ -155,11 +243,16 @@ const PAINT = /* glsl */ `
     float skin = vA.x - 8., seed = vA.y / 255.;
     int sl = int(vA.z + .5);
     vec3 tint = vColor.rgb * vColor.rgb, base = tint;
-    float w = max(max(fwidth(vFac.x), fwidth(vFac.y)), 1e-4);
+    // Take derivatives before any lanes diverge at window and jamb edges.
+    gDx = dFdx(vFac); gDy = dFdy(vFac);
+    vec2 width = abs(gDx) + abs(gDy);
+    float w = max(max(width.x, width.y), 1e-4);
     // Eye and sun in the plane of the wall: x along it, y up it, z out of it.
-    vec3 Nw = normalize(vNw), Tu = normalize(dFdx(vPos) * dFdy(vFac.y) - dFdy(vPos) * dFdx(vFac.y));
-    Tu *= sign(dFdx(vFac.x) * dFdy(vFac.y) - dFdy(vFac.x) * dFdx(vFac.y));
-    vec3 Tv = cross(Nw, Tu) ; Tv *= sign(Tv.y + 1e-4);
+    vec3 Nw = normalize(vNw), Tu = normalize(dFdx(vPos) * gDy.y - dFdy(vPos) * gDx.y);
+    Tu *= sign(gDx.x * gDy.y - gDy.x * gDx.y);
+    // The packed normal and positions have different precision. Keep the
+    // reflection basis orthonormal, especially at grazing angles.
+    vec3 Tv = normalize(cross(Nw, Tu)); Tu = cross(Tv, Nw); Tv *= sign(Tv.y + 1e-4);
     vec3 Vw = normalize(cameraPosition - vPos);
     vec3 V = vec3(dot(Vw, Tu), dot(Vw, Tv), dot(Vw, Nw)), L = vec3(dot(uSunDir, Tu), dot(uSunDir, Tv), dot(uSunDir, Nw));
     bool done = false, doorBay = false;
@@ -210,9 +303,18 @@ const PAINT = /* glsl */ `
           float free = cell.y - hs.y * 2., sill = a.y > 1.95 ? min(.1, free * .4) : free * .6;
           done = opening(vec2(q.x, q.y - sill - hs.y), hs, ol, id.x + id.y * 57. + seed * 133., vE.z > .5 ? vE.z * .002 : .13, V, L, w, 0, vec2(max(cell.x, 3.2), cell.y), base);
           if (!done) {
-            // Rain runs off sills and washes the wall below them
-            float under = smoothstep(.9, 0., sill - q.y) * step(q.y, sill) * smoothstep(hs.x + .05, hs.x - .1, abs(q.x));
-            tint *= 1. - under * .16 * (.4 + texture2D(uNoise, vec2(vFac.x * 1.3, seed)).g) * clamp(1.3 - w * 6., 0., 1.);
+            // Mortar at the opening, then the narrow shadow under the sill.
+            vec2 outside = abs(q - vec2(0., sill + hs.y)) - hs;
+            float joint = 1. - smoothstep(0., .045 + w, length(max(outside, vec2(0.))));
+            float below = sill - q.y;
+            float under = step(0., below) * (1. - smoothstep(.015, .09 + w, outside.x));
+            float lip = under * (1. - smoothstep(.015, .135 + w, below));
+            // Water collects at each projecting end. The two tails dry at different rates.
+            float flow = texture2D(uNoise, vec2(vFac.x * 1.3, seed + id.y * .37)).g;
+            float tail = 1. - smoothstep(.012, .094 + w, abs(outside.x + .025));
+            float stain = under * (1. - smoothstep(0., .32 + flow * .83, below)) * (.08 + .27 * tail);
+            float detail = 1. - smoothstep(.025, .19, w);
+            tint *= 1. - detail * (.19 * joint + .23 * lip + stain * (.38 + uGrime + .42 * uWetness));
           }
         }
       }
@@ -289,8 +391,8 @@ const PAINT = /* glsl */ `
     diffuseColor.rgb = base;
   }`
 
-/** Sun shadow terms are multiplied by gSun, so recesses can shade themselves. */
-const lights = THREE.ShaderChunk.lights_fragment_begin.replace(/(directLight\.color \*= \( directLight\.visible && receiveShadow \) \? getSunShadow\([^;]*;)/, '$1\n\t\tdirectLight.color *= gSun;')
+/** Recesses shade themselves even when the shadow atlas is disabled. */
+const lights = THREE.ShaderChunk.lights_fragment_begin.replace(/getSunLightInfo\(\s*sunLight,\s*directLight\s*\);/, '$&\n\t\tdirectLight.color *= gSun;')
 
 export const facade = new THREE.MeshStandardMaterial({ vertexColors: true })
 facade.onBeforeCompile = (s) => {
@@ -312,7 +414,7 @@ facade.onBeforeCompile = (s) => {
     .replace('#include <normal_fragment_maps>', 'normal = gSide == vec2(0.) ? surfBend(normal, -vViewPosition, vFac, gSlope) : normalize((viewMatrix * vec4(gFace, 0.)).xyz);')
     .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gGlow;')
     .replace('#include <lights_fragment_begin>', lights)
-    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse += lampLight(vPos, normalize(vNw)) * BRDF_Lambert(material.diffuseColor);')
+    .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse += lampLight(vPos, gSide == vec2(0.) ? normalize(vNw) : gFace) * BRDF_Lambert(material.diffuseColor);')
     .replace('#include <aomap_fragment>', `#include <aomap_fragment>
       float open_ = mix(.5, 1., smoothstep(0., 13., vHigh));
       reflectedLight.indirectDiffuse *= open_;
@@ -320,8 +422,10 @@ facade.onBeforeCompile = (s) => {
       reflectedLight.indirectSpecular *= 1. - gGlass;`)
     // Tall buildings fade into the sky behind them, which gets bluer with height, not into horizon haze.
     .replace('#include <opaque_fragment>', `gl_FragColor = vec4(outgoingLight, 1.);
-      float dist = length(vViewPosition), up = clamp((vHigh - 1.6) / dist, 0., 1.);
-      gl_FragColor.rgb = mix(gl_FragColor.rgb, mix(uHorizon, uZenith, 1. - pow(1. - up, 3.2)), smoothstep(fogNear, fogFar, dist));`)
+      #ifdef USE_FOG
+        float dist = length(vViewPosition), up = (vPos.y - cameraPosition.y) / max(dist, .001);
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, skyGradient(up), smoothstep(fogNear, fogFar, dist));
+      #endif`)
 }
 facade.customProgramCacheKey = () => 'facade'
 

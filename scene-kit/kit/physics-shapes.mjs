@@ -1,3 +1,5 @@
+import { attractionShapes } from './physics-attractions.mjs'
+
 // Contact geometry in Thing space: +Y up, -Z forward. The catalogue includes
 // shadows, foliage, mirrors etc. and some models have off-centre origins. Keep
 // the dimensions of load-bearing parts in the same metres as the mesh recipes.
@@ -329,8 +331,11 @@ function seating(id, w, h, d) {
     case 'bench-stone': return [box(1.82, .29, .45, .46), ...legs(.72, .29, .35, .2), box(.2, 0, .29, .35)]
     case 'bench-paris': return [box(w, .39, .46, .84), box(w, .46, h, .073), ...legs(.87, .39, .71)]
     case 'bench-tiled': return [box(2.1, 0, .44, .53, 0, -.02), box(2.1, .44, h, .14, 0, .22)]
-    case 'bench-modular': return [box(w, .38, .45, .49, 0, -.09), box(1.91, .45, h, .102, -1.11, .19),
-      ...[-2.08, -.12, .12, 2.08].map(x => box(.07, 0, .38, .51, x))]
+    // Imported models turn through 180° after centring, so the backrest
+    // sits on +X and the backless half is on -X in Thing space.
+    case 'bench-modular': return [box(w, .405, .45, .6, 0, -.035), box(1.9, .45, h, .09, 1.01, .28),
+      box(4.04, .23, .27, .04, 0, -.035),
+      ...[-2.02, 0, 2.02].flatMap(x => [box(.08, 0, .405, .16, x, -.035), box(.08, .45, x ? .68 : .617, x ? .59 : .44, x, x ? -.035 : .04)])]
     case 'armchair': case 'chair-monobloc': case 'chair-plastic': {
       const arm = id === 'armchair', stack = id === 'chair-plastic'
       const top = arm ? .48 : stack ? .72 : .45, bottom = arm ? .21 : .39, edge = arm ? .11 : .064
@@ -626,5 +631,6 @@ function landmark(id, w, h, d) {
     case 'moai': return [box(2, 0, 2.88, 1.32), box(1.4, 2.88, h, 1.48, 0, -.047)]
     case 'moai-row': return [box(62, 0, 2.4, 6.4, 0, 1.2), ...[5.6, 7.2, 7.2, 6.6, 7.8, 5.8, 6.8, 7.4, 6.1, 7, 8.4, 6.4, 5.9, 7.1, 6.5]
       .map((height, i) => box(.31 * height, 2.4, height + 2.4, .249 * height, (i - 7) * 4.05, .6))]
+    default: return attractionShapes(id, h, { box, cylinder, ball, capsule, sides, corners, pitch, yaw, roll })
   }
 }

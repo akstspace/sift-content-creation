@@ -19,7 +19,7 @@ node kit/kit.mjs help          # everything it can do
 | Skill | For |
 | --- | --- |
 | `skills/story-3d-video` | Films: streets anywhere in the world or a studio, wide, vertical, square |
-| `skills/3d-assets` | Finding things: 328 models, 42 of them landmarks from the Taj Mahal to Stonehenge, and 8 materials on this computer, searched with plain words |
+| `skills/3d-assets` | Finding things: 386 models, including 100 landmarks, and 12 materials on this computer, searched with plain words |
 | `skills/3d-characters` | People who stay the same in every shot and every film |
 | `skills/3d-retexture` | New surfaces, logos and paint jobs for existing models |
 
@@ -28,7 +28,7 @@ Link the folders in `skills/` into the skill folder of an agent; each has `scrip
 - `kit/`: the command, the director that runs in the page, search, checker, renderer. `kit/library/`: indexes and thumbnails
 - `world/`: the source of the streets, houses, people and things; `stage/`: what is built from it. `models/`, `materials/`: what the library adds to it. `characters/`: people to use or copy. `stories/`: stories in episodes, with an example. `cache/`: maps of scouted streets, safe to delete
 - `tools/build-library.mjs`: measure and photograph the stage's things again; names are in `tools/words.txt`
-- `tools/landmarks/`: the landmarks as code. `node tools/landmarks/make.mjs [id]` builds them, `view.mjs` photographs them, `places.json` says where they stand; then `build-stage.sh` and `build-library.mjs --only <id>`
+- `tools/landmarks/`: offline recipes and shared textures. Keep these with the kit. The local server builds self-contained GLBs when requested, retaining up to 32 MiB for reuse. `node tools/landmarks/make.mjs tokyo-tower` exports a GLB to `models/landmarks/` for use in other software. Omit the ID to export all 100. To change the map after editing recipes run `node tools/landmarks/make.mjs --survey`, then `tools/build-stage.sh` and `node tools/build-library.mjs --only <id>`.
 - `tools/asset-review.mjs`: capture lit studio contact sheets and framing checks in an output directory. For a small review use `node tools/asset-review.mjs --only sedan,crates,tree:oak --out out/review`.
 - `kit/physics.mjs`: optional per-shot physics. The local stage loads the pinned [Rapier 3D](https://rapier.rs/) WebAssembly module on demand. After updating, refresh dependencies with `npm ci --ignore-scripts` in `scene-kit/`.
 - `tools/physics-review.mjs`: run a collision twice in the stage, compare simulation results with and without skipped draws, and save sample frames for inspection.

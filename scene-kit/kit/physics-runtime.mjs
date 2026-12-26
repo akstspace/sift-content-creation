@@ -141,7 +141,7 @@ class Runtime {
     if (spec.lockRotation) desc.lockRotations()
     if (mode === 'dynamic') desc.setLinvel(...(spec.velocity ?? zero)).setAngvel(xyz(spec.spin ?? zero))
     const weights = h.parts.map(p => p.volume ?? volume(p)), total = weights.reduce((s,n) => s+n,0)
-    const wet = sim.wetness ?? (sim.stage.film?.studio ? 0 : sim.stage.wetness ?? 0)
+    const wet = sim.wetness ?? sim.stage.wetness ?? 0
     const friction = spec.friction * (1 - wet * (spec.material === 'rubber' ? .19 : .32))
     const contacts = R.ActiveCollisionTypes.ALL & ~R.ActiveCollisionTypes.FIXED_FIXED
     const groups = (((spec.group ?? 1) << 16) | (spec.mask ?? 65535)) >>> 0
@@ -293,7 +293,11 @@ class Runtime {
       }
       this.commands()
     }
-    for (const h of sim.bodies) if (h.mode === 'kinematic') h.sample = h.goal
+    for (const h of sim.bodies) if (h.mode === 'kinematic') {
+      h.sample = h.goal
+      const car = h.target
+      if (car.rig && !h.broken) this.roll(h,car.x,car.z,car.heading,t-this.last)
+    }
     for (const h of this.moving) if (h.mode === 'dynamic') this.sync(h,t-this.last,Math.max(0,t-end*dt))
     this.last = t
   }
@@ -311,10 +315,19 @@ class Runtime {
       }))
     }
     if (!load) return
-    const wet = this.sim.wetness ?? (this.sim.stage.film?.studio ? 0 : this.sim.stage.wetness ?? 0)
+    const wet = this.sim.wetness ?? this.sim.stage.wetness ?? 0
     const limit = Math.min(load,h.spec.mass*this.sim.gravity*dt*2) * h.spec.friction * (1-.32*wet)
     const lateral = axle.dot(rb.linvel())*rb.mass()
     rb.applyImpulse(axle.multiplyScalar(-Math.sign(lateral)*Math.min(limit,Math.abs(lateral))),false)
+  }
+  roll(h,x,z,heading,elapsed) {
+    const from = h.previous
+    if (from && elapsed > 0) {
+      const turn = heading-from.heading
+      const distance = (x-from.x)*Math.sin(heading) - (z-from.z)*Math.cos(heading)
+      h.target.rig.step(distance/h.scale, Math.atan2(Math.sin(turn),Math.cos(turn)),elapsed)
+    }
+    h.previous = { x,z,heading }
   }
   sync(h, elapsed, remainder = 0) {
     const { target:t, root, rb } = h
@@ -331,13 +344,10 @@ class Runtime {
       p.addScaledVector(rb.linvel(),remainder)
     }
     if (t && !t.isMesh) {
-      const { x, z, heading } = h.previous ?? t
       t.heading = Math.atan2(-2*(q.x*q.z + q.w*q.y), 1-2*(q.y*q.y+q.x*q.x))
-      const dx = p.x-x, dz = p.z-z, turn = t.heading-heading
-      if (elapsed > 0 && t.rig) t.rig.step((dx*Math.sin(t.heading)-dz*Math.cos(t.heading))/h.scale, Math.atan2(Math.sin(turn),Math.cos(turn)),elapsed)
+      if (t.rig) this.roll(h,p.x,p.z,t.heading,elapsed)
       const vel = rb.linvel(); t.v = Math.hypot(vel.x,vel.z)
       t.x = t.px = p.x; t.z = t.pz = p.z; t.ground = p.y-(t.up ?? 0)
-      h.previous = { x:p.x, z:p.z, heading:t.heading }
       const o = this.sim.stage.o, sn = Math.sin(o.h), cs = Math.cos(o.h)
       t.d = sn*(p.x-o.x) - cs*(p.z-o.z); t.s = cs*(p.x-o.x) + sn*(p.z-o.z)
       root.visible = t.show !== false

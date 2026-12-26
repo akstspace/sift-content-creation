@@ -183,7 +183,7 @@ export class StreetKit extends MeshKit {
 
   /** A picture from the sheet on any geometry with 0..1 uv. The finish shows where the picture is see-through. */
   pic(n: Picture, g: THREE.BufferGeometry, f: Finish = {}, m?: THREE.Matrix4, part: [number, number, number, number] = [0, 0, 1, 1]) {
-    const [x, y, w, h] = cell(n), b = this.dress(g, { ...f, glow: 0 }, m, 1 + (f.glow ?? 0), (u, v) => [x + (part[0] + u * part[2]) * w, y + (part[1] + v * part[3]) * h])
+    const [x, y, w, h] = cell(n), b = this.dress(g, { ...f, glow: 0 }, m, n === 'grit' ? .75 : 1 + (f.glow ?? 0), (u, v) => [x + (part[0] + u * part[2]) * w, y + (part[1] + v * part[3]) * h])
     b.weight *= 3
     this.bits.push(b)
     return this

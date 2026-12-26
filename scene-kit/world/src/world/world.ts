@@ -17,12 +17,14 @@ import { land } from './land'
 import * as mat from './materials'
 import { env } from './materials'
 import { Roads } from './roads'
-import { CELLS, Cell, SQUARES } from './shapes'
+import { CELLS, Cell, SQUARES, poolDistanceSq } from './shapes'
 import type { ShoreData } from './shore'
 import { Sight, reach, type Walls } from './sight'
+import { FilmVisibility } from './visibility'
 import type { Atlas, ChunkData, DetailData, FacadePart, Facades, Flat, Placed, Req, Res, Sign, SmallWork, Solid, Wet } from './types'
 import { upkeepAt } from './upkeep'
 import { LEVEL, lap, quay, water } from './water'
+import { swellGrid } from './swell'
 import OsmWorker from './worker?worker&inline'
 
 /** Ground layers are painted back to front without depth testing, so flat surfaces can never flicker. */
@@ -53,6 +55,7 @@ const CAST = 18
 const easeOut = (t: number) => 1 - (1 - t) ** 3
 
 export class World {
+  readonly culling = new FilmVisibility()
   readonly group = new THREE.Group()
   readonly roads = new Roads()
   readonly status: WorldStatus = { ready: 0, loading: 0, buildings: 0, detail: 'off', error: '' }
@@ -67,6 +70,7 @@ export class World {
   private base: THREE.Mesh
   private floor: THREE.Mesh
   private lowFloor: THREE.Mesh
+  private waterSurface?: THREE.Mesh
   readonly copies: Copies
   /** Ground that must not show in water reflections, because it is painted before the water */
   readonly under: THREE.Object3D[] = []
@@ -127,6 +131,11 @@ export class World {
   }
   /** Walls, water, parked cars, trunks, and whatever has not loaded yet */
   solid = (x: number, z: number) => { const c = this.cellAt(x, z); return c === Cell.Solid || c === Cell.Water || c === -1 }
+  /** A camera can fly over water, although a pedestrian cannot walk on it. */
+  cameraBlocked(x: number, y: number, z: number) {
+    const c = this.cellAt(x, z)
+    return c === Cell.Solid || c === -1 || (c === Cell.Water && y <= LEVEL)
+  }
   /** Light sources of the street lamps in view range, in world metres. */
   lampsNear(x: number, z: number, r: number) {
     const out: LampSpot[] = []
@@ -135,10 +144,13 @@ export class World {
   }
   /** The kind of water close enough to be worth a reflection, if any */
   waterNear(x: number, z: number, r: number): Wet | null {
-    let best = r, kind: Wet | null = null
-    for (const c of this.chunks.values()) for (const p of c.pools) for (let i = 0; i < p.length; i += 2) {
-      const d = Math.max(Math.abs(c.x + p[i] - x), Math.abs(c.z + p[i + 1] - z))
-      if (d < best) { best = d; kind = c.wet ?? 'pond' }
+    let best = r*r, kind: Wet | null = null
+    for (const c of this.chunks.values()) {
+      if (!c.pools.length || x+r < c.x || z+r < c.z || x-r > c.x+this.frame.chunkSize || z-r > c.z+this.frame.chunkSize) continue
+      for (const p of c.pools) {
+        const d = poolDistanceSq(p, x-c.x, z-c.z)
+        if (d < best) { best = d; kind = c.wet ?? 'pond' }
+      }
     }
     return kind
   }
@@ -152,11 +164,13 @@ export class World {
     this.deferred = []
     this.changes++
     this.look()
+    this.culling.lock(this.group,this.copies.group,this.views())
   }
 
   unlockScene() {
     const pending = this.deferred
     if (!pending) return
+    this.culling.clear()
     this.deferred = undefined
     this.changes++
     for (const reply of pending) this.receive(reply)
@@ -174,6 +188,7 @@ export class World {
     this.now = now; this.x = x; this.z = z
     this.floor.position.x = this.lowFloor.position.x = Math.round(this.eye.x / depthCell) * depthCell
     this.floor.position.z = this.lowFloor.position.z = Math.round(this.eye.z / depthCell) * depthCell
+    if (this.waterSurface) this.waterSurface.position.set(Math.round(this.eye.x*4)/4, LEVEL, Math.round(this.eye.z*4)/4)
     if (this.deferred) {
       // Moving actors still need the current skyline, even with street geometry fixed.
       this.sight.update(this.eye.x, this.eye.y, this.eye.z, this.views(), this.changes)
@@ -437,12 +452,12 @@ export class World {
     this.flat(d.apron, Order.Apron, g)
     this.flat(d.cover, Order.Cover, g)
     const w = this.flat(d.water, Order.Mask, g, mat.waterMask)
-    if (w) {
-      const s = new THREE.Mesh(w.geometry, water)
-      s.position.y = LEVEL
+    if (w && !this.waterSurface) {
+      const s = this.waterSurface = new THREE.Mesh(swellGrid(), water)
+      s.position.set(Math.round(this.eye.x*4)/4, LEVEL, Math.round(this.eye.z*4)/4)
       s.renderOrder = Order.Below
       s.receiveShadow = true
-      g.add(s)
+      this.group.add(s)
     }
     this.shore(d.quay, g); this.shore(d.bank, g)
     this.flat(d.walk, Order.Walk, g)
@@ -537,6 +552,7 @@ export class World {
     this.chunks.delete(c.id)
   }
   dispose() {
+    this.culling.clear()
     this.deferred = undefined
     for (const w of this.workers) w.worker.terminate()
     for (const c of [...this.chunks.values()]) this.drop(c)
@@ -544,6 +560,7 @@ export class World {
     this.copies.dispose()
     this.base.geometry.dispose()
     this.floor.geometry.dispose()
+    this.waterSurface?.geometry.dispose()
     this.group.removeFromParent()
   }
 }

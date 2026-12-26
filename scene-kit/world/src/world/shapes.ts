@@ -28,12 +28,26 @@ export function reverseRing(r: Ring) {
   return o
 }
 
-export function inRing(r: Ring, x: number, y: number) {
+export function inRing(r: ArrayLike<number>, x: number, y: number) {
   let c = false
   for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
     if (r[i + 1] > y !== r[j + 1] > y && x < ((r[j] - r[i]) * (y - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) c = !c
   }
   return c
+}
+
+/** Squared distance to a clipped pool including its closing edge. Long
+ * straight banks can run past a camera with no vertex anywhere nearby. */
+export function poolDistanceSq(r: Float32Array, x: number, z: number) {
+  if (inRing(r, x, z)) return 0
+  let best = Infinity
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+    const dx = r[i] - r[j], dz = r[i+1] - r[j+1], vx = x - r[j], vz = z - r[j+1]
+    const len = dx*dx + dz*dz
+    const t = len ? Math.max(0, Math.min(1, (vx*dx + vz*dz) / len)) : 0
+    best = Math.min(best, (vx - t*dx)**2 + (vz - t*dz)**2)
+  }
+  return best
 }
 export const inPoly = (rings: Ring[], x: number, y: number) => {
   if (!inRing(rings[0], x, y)) return false

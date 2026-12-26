@@ -1,14 +1,23 @@
-/** Inject before main in the final pass. Both stages are neutral at (0,0,1), (1,0,0). */
-export const GRADE = /* glsl */ `
+/** Four coefficients independent of scene radiance. Bake on the same GPU
+ * as the final pass so exp2, division and normalisation keep their precision. */
+export const GRADE_CONSTANTS = /* glsl */ `
   uniform vec3 uWhiteBalance; // temperature, tint, saturation
   uniform vec3 uCurve;        // contrast, shadows, highlights
   const vec3 gradeWeights = vec3(.2126, .7152, .0722);
 
-  vec3 gradeLinear(vec3 c) {
+  vec4 coefficients() {
     // Channel gains in stops. Keep the exposure of a grey card unchanged.
     vec3 gain = exp2(uWhiteBalance.x * vec3(.32, 0., -.48)
                    + uWhiteBalance.y * vec3(.16, -.18, .16));
-    c *= gain / dot(gain, gradeWeights);
+    float d = uCurve.x - 1.;
+    return vec4(gain / dot(gain, gradeWeights), .99 * max(d, 0.) / (.08 + abs(d)));
+  }`
+
+/** Inject before main in the final pass. Both stages are neutral at (0,0,1), (1,0,0). */
+export const GRADE = /* glsl */ `
+  ${GRADE_CONSTANTS}
+  vec3 gradeLinear(vec3 c, vec3 gain) {
+    c *= gain;
 
     // Broad, non-overlapping masks in stops around middle grey. Scale RGB
     // together so a shadow lift preserves colour and leaves black at zero.
@@ -18,12 +27,10 @@ export const GRADE = /* glsl */ `
     return c * exp2(dot(uCurve.yz, vec2(shadows, highlights)));
   }
 
-  vec3 gradeDisplay(vec3 c) {
+  vec3 gradeDisplay(vec3 c, float strength) {
     // Pivot about display 0.5. At 1.10 the S-curve has the original .55
     // weight; stronger settings approach smoothstep without reversing it.
-    float d = uCurve.x - 1.;
     c = mix(vec3(.5), c, min(uCurve.x, 1.));
-    float strength = .99 * max(d, 0.) / (.08 + abs(d));
     c = mix(c, c * c * (3. - 2. * c), strength);
 
     float y = dot(c, gradeWeights);

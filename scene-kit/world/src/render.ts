@@ -6,8 +6,8 @@ import { AO, AO_BLUR } from './effects/occlusion'
 import { BLOOM_DOWN, BLOOM_UP, BLOOM_COMPOSITE } from './effects/bloom'
 import { VOLUME } from './effects/volume'
 import { FOG } from './effects/fog'
-import { GRADE } from './effects/grade'
-import { GRAIN } from './effects/grain'
+import { GRADE, GRADE_CONSTANTS } from './effects/grade'
+import { GRAIN, FIXED_OVERLAY } from './effects/grain'
 
 export type Quality = 'low' | 'medium' | 'high' | 'ultra'
 export interface Tier {
@@ -82,13 +82,15 @@ export class Pipeline {
     }`)
   focus = 0
   aperture = 0
+  private cache?: ReturnType<typeof filmLayers>
   private last = pass({
     ...this.depth, uLens: u(new THREE.Vector2()), uExposure: u(0),
     tSeen: u<THREE.Texture | null>(null), tMap: u<THREE.Texture | null>(null), tAo: u<THREE.Texture | null>(null), tGlow: u<THREE.Texture | null>(null), tRays: u<THREE.Texture | null>(null),
     ...this.atmosphere, ...fx, uStudio: this.ao.uniforms.uStudio, uHorizon: env.uHorizon, uWeatherTime: env.uTime, uGrainTime: env.uTime,
+    tGrade: u<THREE.Texture | null>(null), tOverlay: u<THREE.Texture | null>(null),
     uOn: u(new THREE.Vector3()), uPx: u(new THREE.Vector2()), uSharp: u(0),
   }, /* glsl */ `
-    uniform sampler2D tMap, tAo, tGlow, tRays, tSeen; uniform vec3 uOn, uSunCol; uniform float uNight, uSharp, uExposure, uAoStrength, uBloomStrength; uniform vec2 uPx; varying vec2 vUv;
+    uniform sampler2D tMap, tAo, tGlow, tRays, tSeen, tGrade, tOverlay; uniform vec3 uOn, uSunCol; uniform float uNight, uSharp, uExposure, uAoStrength, uBloomStrength; uniform vec2 uPx; varying vec2 vUv;
     ${DEPTH}
     ${LENS}
 ${FOG}
@@ -116,16 +118,31 @@ ${BLOOM_COMPOSITE}
       // A dark sweep or a wall of deep blue panels should not wash out the talent.
       float gain = pow((uStudio ? .19 : .27) / exp(texture2D(tSeen, vec2(.5)).r), .45);
       c *= uExposure > 0. ? uExposure : clamp(gain, .82, uStudio ? 1.18 : mix(1.55, 1.2, uNight));
-      vec2 q = vUv - .5; c *= 1. - dot(q, q) * .42;
-      gl_FragColor = vec4(gradeLinear(c), 1.);
+      #ifdef FILM_LAYERS
+        vec4 grade = texelFetch(tGrade, ivec2(0), 0);
+        vec2 mask = texelFetch(tOverlay, ivec2(gl_FragCoord.xy), 0).rg;
+      #else
+        vec4 grade = coefficients();
+        vec2 mask = overlay(vUv, gl_FragCoord.xy);
+      #endif
+      c *= mask.x;
+      gl_FragColor = vec4(gradeLinear(c, grade.rgb), 1.);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
-      gl_FragColor.rgb = filmGrain(gradeDisplay(gl_FragColor.rgb), gl_FragCoord.xy);
+      gl_FragColor.rgb = filmGrain(gradeDisplay(gl_FragColor.rgb, grade.a), gl_FragCoord.xy, mask.y);
     }`, { toneMapped: true })
 
   constructor(private gl: THREE.WebGLRenderer, private film = false, studio = false) {
     this.ao.uniforms.uStudio.value = studio
     this.quad.frustumCulled = false
+    if (film && gl.extensions.has('EXT_color_buffer_float')) {
+      const {renderCache} = Math.random as {renderCache?: (build:typeof filmLayers)=>ReturnType<typeof filmLayers>}
+      const cache = this.cache = renderCache ? renderCache(filmLayers) : filmLayers()
+      this.last.defines.FILM_LAYERS = 1
+      this.last.uniforms.tGrade.value = cache.grade.texture
+      this.last.uniforms.tOverlay.value = cache.overlay.texture
+      gl.domElement.addEventListener('webglcontextrestored', () => { cache.dirty = true })
+    }
     // Bright colours fade towards white here as on film, instead of turning into neon.
     gl.toneMapping = THREE.AgXToneMapping
     gl.toneMappingExposure = 1.15
@@ -223,10 +240,36 @@ ${BLOOM_COMPOSITE}
       }
     }
     const l = this.last.uniforms
+    const cache = this.cache
+    if (cache) {
+      if (cache.dirty || cache.overlay.width !== w || cache.overlay.height !== h) {
+        cache.overlay.setSize(w,h)
+        this.draw(cache.mask,cache.overlay)
+      }
+      const {x,y} = fx.uWhiteBalance.value, contrast = fx.uCurve.value.x
+      if (cache.dirty || x !== cache.key.x || y !== cache.key.y || contrast !== cache.key.z) {
+        this.draw(cache.balance,cache.grade)
+        cache.key.set(x,y,contrast)
+      }
+      cache.dirty = false
+    }
     l.uLens.value.set(this.focus, blurRadius(this.focus, this.aperture, k, h))
     l.tMap.value = this.main.texture; l.tAo.value = this.occ[0].texture; l.tGlow.value = this.glow[0].texture; l.tRays.value = this.rays.texture; l.tSeen.value = this.seen[0].texture
     l.uOn.value.set(ao ? 1 : 0, bloom ? 1 : 0, rays); l.uPx.value.set(1 / w, 1 / h); l.uSharp.value = sharp
     this.draw(this.last, null)
     gl.autoClear = auto
+  }
+}
+
+// Store both passes at full float precision. A half-float or filtered lookup
+// can change the last bit after tone mapping, even with no visible banding.
+function filmLayers() {
+  const params = { depthBuffer:false, type:THREE.FloatType, minFilter:THREE.NearestFilter, magFilter:THREE.NearestFilter } as const
+  return {
+    grade: new THREE.WebGLRenderTarget(1,1,params),
+    overlay: new THREE.WebGLRenderTarget(1,1,{ ...params, format:THREE.RGFormat }),
+    mask: pass({}, FIXED_OVERLAY + `varying vec2 vUv; void main(){ gl_FragColor=vec4(overlay(vUv,gl_FragCoord.xy),0.,1.); }`),
+    balance: pass({uWhiteBalance:fx.uWhiteBalance,uCurve:fx.uCurve}, GRADE_CONSTANTS + `void main(){ gl_FragColor=coefficients(); }`),
+    dirty: true, key:new THREE.Vector3(),
   }
 }

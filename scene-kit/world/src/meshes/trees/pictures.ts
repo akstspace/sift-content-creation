@@ -220,14 +220,18 @@ export function barkDetail() {
   const n = 256, heights = new Float32Array(n * n), pixels = new Uint8Array(n * n * 4)
   const patch = lattice(331, 7, 9), edge = lattice(332, 32, 29), fleck = lattice(333, 96, 94)
   const grain = lattice(334, 72, 18), hairs = lattice(335, 125, 45), warp = lattice(336, 11, 8)
+  const plates = cells2(337, 21, 6), plate = [0, 0, 0]
   for (let i = 0; i < n * n; i++) {
     const u = (i % n) / n, v = Math.floor(i / n) / n, noise = fleck(u, v) - .5
     const x = u + .045 * (warp(u, v) - .5) + .004 * noise
     const growth = step(.64, .75, .6 * patch(u, v) + .4 * edge(x, v) + .32 * noise)
     const split = step(.55, .87, .7 * grain(x, v) + .3 * hairs(x, v))
-    heights[i] = .47 * growth - .76 * split + .16 * noise
+    // Long broken seams stay legible after the hairline cracks have filtered out.
+    plates(x, v + .045 * (edge(u, v) - .5), plate)
+    const seam = (1 - step(.02, .19, plate[0])) * (.4 + .6 * warp(v, u))
+    heights[i] = .42 * growth - .58 * split + .16 * noise - .68 * seam
     pixels[4 * i + 2] = 255 * growth
-    pixels[4 * i + 3] = 255 * (.96 - .34 * split + .08 * noise)
+    pixels[4 * i + 3] = 255 * (.96 - .3 * split + .08 * noise) * (1 - .62 * seam)
   }
   const at = (x: number, y: number) => heights[((y + n) % n) * n + (x + n) % n]
   for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
@@ -251,7 +255,7 @@ const url = (n: string) => urls[`../../textures/plants/${n}.webp`]
 const M = meta as unknown as Record<string, SurfaceMeta & { aspect?: number }>
 /** Width and height of a bark picture in metres, and its average colour */
 const WALL: Record<Wall, { m: [number, number]; mean: [number, number, number] }> = {
-  'hedge-face': M['hedge-face'], 'bark-birch': M['bark-birch'], 'bark-plane': M['bark-plane'], 'bark-palm': M['bark-palm'],
+  'hedge-face': M['hedge-face'], 'bark-birch': M['bark-birch'], 'bark-plane': { ...M['bark-plane'] }, 'bark-palm': M['bark-palm'],
   'bark-cherry': { m: [0.6, 0.42], mean: [0.1, 0.06, 0.05] }, 'bark-pine': { m: [0.62, 0.8], mean: [0.2, 0.13, 0.08] }, 'bark-smooth': { m: [1.25, 1.25], mean: [0.25, 0.23, 0.2] },
 }
 /** Uniforms of the plant stack, shared by foliage, its shadow and the lawn. */
@@ -322,7 +326,18 @@ export function loadLeaves(size = 1024): Promise<void> {
         WALL[n].mean = [r / s / s, g / s / s, b / s / s]
         c.putImageData(px, 0, 0); work.drawImage(c.canvas, 0, 0, size, size)
       } else work.drawImage(pics.get(n)!, 0, 0, size, size)
-      bake(WALL_AT + i, [], () => 1, true)
+      if (n === 'bark-plane') {
+        // The olive and grey outer plates weather much darker than the newly exposed cream skin.
+        // Do this in linear light before filtering so the distant trunk keeps the same value.
+        const px = work.getImageData(0, 0, size, size), d = px.data
+        for (let q = 0; q < d.length; q += 4) {
+          const gain = .36 + .55 * step(.23, .6, LIN[d[q + 1]])
+          for (let c = 0; c < 3; c++) d[q + c] = enc(LIN[d[q + c]] * gain)
+        }
+        bakeSolid(d, size, out, WALL_AT + i)
+        const mean = out[levels - 1], q = (WALL_AT + i) * 4
+        WALL[n].mean = [LIN[mean[q]], LIN[mean[q + 1]], LIN[mean[q + 2]]]
+      } else bake(WALL_AT + i, [], () => 1, true)
       await breathe()
     }
     {

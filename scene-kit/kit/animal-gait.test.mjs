@@ -48,6 +48,8 @@ for (const { id, file, moves } of catalog.filter(q => q.kind === 'animal' && q.f
   assert.ok(walk.pace > 0 && gallop.pace > walk.pace)
   model.scale = 2; model.v = walk.pace; model.animalStep(1 / 30)
   assert.equal(walk.action.getEffectiveTimeScale(), 0.5)
+  model.animalStep(1 / 30,-1)
+  assert.equal(walk.action.getEffectiveTimeScale(), -0.5)
   model.v *= 5; model.animalStep(1 / 30)
   assert.equal(model.now.name, 'Gallop')
   assert.ok(walk.weight > 0 && gallop.weight > 0)

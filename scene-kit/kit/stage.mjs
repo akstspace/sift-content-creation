@@ -21,6 +21,25 @@ const once = (key, make) => { if (!asking.has(key)) asking.set(key, make().catch
 /** Serves the stage, the director, the library and, if there is one, the folder of the film. */
 export async function serve(film) {
   const home = film && dirname(film)
+  // The generated files have the same URLs as the portable GLB exports.
+  // Build on demand and share recent files between shots on this server.
+  const built = new Map()
+  let retained = 0
+  async function building(id) {
+    const { recipes, landmark } = await import('../tools/landmarks/recipes.mjs')
+    if (!Object.hasOwn(recipes,id)) return null
+    // Synchronous assembly: concurrent requests see the same finished buffer.
+    if (built.has(id)) return built.get(id)
+    const { data } = landmark(id)
+    const budget = 32 * 1024 * 1024
+    while (built.size && retained + data.length > budget) {
+      const first = built.keys().next().value
+      retained -= built.get(first).length
+      built.delete(first)
+    }
+    if (data.length <= budget) { built.set(id,data); retained += data.length }
+    return data
+  }
   const server = createServer(async (q, r) => {
     try {
       const p = decodeURIComponent(new URL(q.url, 'http://x').pathname), [, top, ...rest] = p.split('/'), tail = rest.join('/')
@@ -30,7 +49,17 @@ export async function serve(film) {
       else if (top === 'library') f = inside(LIB, tail)
       else if (top === 'three') f = inside(THREE, tail)
       else if (p === '/physics/rapier.mjs') f = join(KIT, 'node_modules/@dimforge/rapier3d-compat/dist/rapier.mjs')
-      else if (top === 'models') f = inside(MODELS, tail)
+      else if (top === 'models') {
+        const id = /^landmarks\/([a-z0-9-]+)\.glb$/.exec(tail)?.[1]
+        if (id) {
+          const bytes = await building(id)
+          if (bytes) {
+            r.writeHead(200, { 'content-type': TYPES['.glb'], 'content-length': bytes.length })
+            return r.end(bytes)
+          }
+        }
+        f = inside(MODELS, tail)
+      }
       else if (top === 'tex') f = inside(MATERIALS, tail)
       else f = inside(STAGE, p === '/' ? 'index.html' : p)
       if (!f || !existsSync(f) || !statSync(f).isFile()) { r.writeHead(404); return r.end() }
@@ -71,9 +100,10 @@ export const launch = () => chromium.launch({ headless: true })
 const shaderErrors = new WeakMap()
 export function watchShaders(page, name) {
   page.on('console', message => {
-    if (message.type() !== 'error' || shaderErrors.has(page)) return
+    if (shaderErrors.has(page)) return
     const text = message.text()
-    if (/THREE\.WebGLProgram: Shader Error|VALIDATE_STATUS false/.test(text)) {
+    if (text.startsWith('No room on the street sheet')) shaderErrors.set(page, new Error(`${name}: ${text}`))
+    else if (message.type() === 'error' && /THREE\.WebGLProgram: Shader Error|VALIDATE_STATUS false/.test(text)) {
       shaderErrors.set(page, new Error(`${name}: shader compilation failed. ${text.slice(0, 1500)}`))
     }
   })
@@ -92,6 +122,13 @@ export async function open(browser, base, { place = STUDIO, size: [width, height
   // The same luck and the same month every time, so that a frame can be made again, also next year.
   await p.addInitScript((month) => {
     let a = 20261225; Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+    // Three uses Math.random for UUIDs. Keep optional render caches on
+    // their own stream so adding one cannot reshuffle street traffic.
+    let cacheSeed = 122945
+    Math.random.renderCache = make => {
+      const state = a; a = cacheSeed
+      try { return make() } finally { cacheSeed = a; a = state }
+    }
     const then = new Date(2026, month - 1, 15).getTime(); globalThis.Date = class extends Date { constructor(...v) { v.length ? super(...v) : super(then) } }
   }, month)
   await p.route(/openfreemap\.org|interpreter/, (r) => mapped(r, map))

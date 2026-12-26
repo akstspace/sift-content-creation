@@ -2,8 +2,10 @@
 import { suggest } from './search.mjs'
 import { castFor, recast } from './cast.mjs'
 import { cover, validateFinish } from './paint.mjs'
+import { prepareSurfaces, surfaceOf } from './surface.mjs'
+import { assembleBench } from './bench.mjs'
 import { speechAt } from './articulation.mjs'
-import { effectsFor } from './effects.mjs'
+import { effectsFor, solarHour } from './effects.mjs'
 import { route } from './route.mjs'
 import { playPreset } from './presets.mjs'
 import { prepareStreet, clearOpening } from './continuity.mjs'
@@ -25,7 +27,8 @@ export class Set {
     // For measured paths use the map origin itself. The ordinary street
     // frame starts at a safe pavement and follows the nearest street.
     const r = gt.roamer; this.o = film.compass && !film.studio ? { x: 0, z: 0, h: 0 } : { x: r.x, z: r.z, h: r.heading }
-    gt.setView('third'); gt.setMode('run'); gt.quality = film.quality ?? 'high'; gt.setHour(film.hour ?? 9.5)
+    gt.setView('third'); gt.setMode('run'); gt.quality = film.quality ?? 'high'
+    gt.setHour(this.lastHour = solarHour(film.hour ?? 9.5))
     const c = gt.crowd
     prepareStreet(gt, film); this.me = c.me
     // Actors are people taken out of the hands of the street.
@@ -119,6 +122,9 @@ export class Set {
     this.floor = 0; gt.sky.setRange(1e5)
   }
   level(x, z) { return this.floor ?? gt.world.level(x, z) }
+  /** Local solar hour. A frame override can be cleared to return to the shot clock. */
+  get hour() { return this.clockHour ?? this.shot?.hour ?? this.film.hour ?? 9.5 }
+  set hour(value) { this.clockHour = value === undefined ? undefined : solarHour(value) }
   /** A place on the set: d metres along the street from the start, s metres to its right */
   at(d, s) { const { x, z, h } = this.o; return { x: x + Math.sin(h) * d + Math.cos(h) * s, z: z - Math.cos(h) * d + Math.sin(h) * s } }
 
@@ -172,7 +178,7 @@ export class Set {
     // rolls or lifts, the real shadow map and contact pass take over.
     if (this.T && target.rig) {
       const rig = target.rig.geometry
-      const clean = swept(rig, true)
+      const clean = swept(rig)
       if (clean !== rig) rig.setIndex(clean.index)
     }
     return body
@@ -300,6 +306,10 @@ export class Set {
     }
     const t = file || known.file ? new Model(this, known?.id ?? id, o) : known.kind === 'animal' ? new Animal(this, known.id, o) : new Thing(this, known.id, o)
     this.things.push(t); t.to(d, s, facing(o.turn, s, this.film.studio || ['vehicle', 'animal', 'boat'].includes(known?.kind)))
+    if (known?.id.startsWith('lamp-')) {
+      if (known.file) this.waiting.push(t.loaded.then(() => gt.attachBulb?.(t.group)))
+      else gt.attachLamp?.(known.id, t.group)
+    }
     if (o.physics !== undefined && o.physics !== false) this.body(t, o.physics === true ? {} : o.physics)
     return t
   }
@@ -349,6 +359,10 @@ export class Set {
     const p = this.at(d, s)
     mesh.position.set(p.x, y, p.z)
     mesh.rotation.y = -this.o.h - turn * Math.PI / 180
+    if (this.T && look.material?.startsWith('tex:') && globalThis.gt?.surfaceInputs) {
+      mesh.updateMatrixWorld(true)
+      prepareSurfaces(mesh, { kind:'structure', id:look.material }, 1, gt.surfaceInputs)
+    }
     const fields = Object.keys(look)
     if (fields.length && fields.every(key => ['finish','metal','rough'].includes(key))) {
       // These batches already have their own material. A constant finish needs
@@ -533,38 +547,54 @@ export class Set {
     }
     const c = this.cam
     gt.lens?.(this.focus ?? Math.hypot(c.tx - c.x, c.ty - c.y, c.tz - c.z), this.aperture ?? this.film.aperture ?? 0)
-    gt.weather?.(this.film.studio ? 0 : this.wetness, this.wind)
+    gt.weather?.(this.wetness, this.wind)
+    const hour = solarHour(this.hour)
+    if (hour !== this.lastHour) gt.setHour(this.lastHour = hour)
+    const effects = effectsFor(this.film.effects, this.shot?.effects, this.effects)
+    gt.waves?.(effects)
     if (draw) {
       if (this.film.studio) gt.lighting(this.shot?.lighting ?? this.film.lighting ?? 'studio')
-      gt.effects?.(effectsFor(this.film.effects, this.shot?.effects, this.effects))
+      gt.effects?.(effects)
       const { subject, height, strength } = this.probe ?? {}
       if (subject?.show) gt.reflect(subject.x, subject.y + height, subject.z, strength, subject.group)
       else if (this.probe !== undefined) gt.reflect(0, 0, 0, 0)
     }
     gt.step(dt, draw, filmTime)
-    if (draw && this.live && this.floor === undefined && !this.film.studio && !this.within && this.cam.y < 9 && gt.world.solid(this.cam.x, this.cam.z)) { this.within = true; console.error(`look: the camera is inside a house (${this.cam.y.toFixed(1)} m up). From in there walls are missing and one sees through to the neighbours; move it towards the street`) }
+    if (draw && this.live && this.floor === undefined && !this.film.studio && !this.within && c.y < 9 &&
+        (gt.world.cameraBlocked?.(c.x, c.y, c.z) ?? gt.world.solid(c.x, c.z))) {
+      this.within = true
+      console.error(`look: check camera clearance at (${c.x.toFixed(2)}, ${c.y.toFixed(2)}, ${c.z.toFixed(2)}). It is over an obstruction, below water or outside the loaded set.`)
+    }
     if (draw) this.project()
   }
 }
 
-/** In the studio nothing brings the dirt of the street along: leaves out what lies flat on the ground. */
+/** A moving object must leave the road markings and loose grit behind.
+ * Exclude these from framing, shadow and physics geometry as well as colour. */
 const clean = new WeakMap()
-function swept(g, vehicle = false) {
+function swept(g) {
   if (clean.has(g)) return clean.get(g)
-  const p = g.attributes.position, i = g.index; if (!i) return g
-  // A tread patch can be within 3 cm of the floor now and at the top of a rotating wheel later.
-  const car = vehicle || g.userData.hubs
-  const keep = []; for (let q = 0; q < i.count; q += 3) { const a = i.getX(q), b = i.getX(q + 1), c = i.getX(q + 2); if (car ? g.attributes.surf.getX(a) !== -8 : Math.max(p.getY(a), p.getY(b), p.getY(c)) > 0.03 || Math.min(p.getY(a), p.getY(b), p.getY(c)) < -0.02) keep.push(a, b, c) }
+  const i = g.index, { extra, surf } = g.attributes
+  if (!i || !surf) return g
+  const keep = []
+  for (let q = 0; q < i.count; q += 3) {
+    const a = i.getX(q)
+    if (extra ? extra.getW(a) !== .75 : surf.getX(a) !== -8) keep.push(a, i.getX(q + 1), i.getX(q + 2))
+  }
   const o = keep.length === i.count || !keep.length ? g : g.clone(); if (o !== g) o.setIndex(keep)
   clean.set(g, o); return o
 }
 /** Something of the stage's own library */
 export class Thing {
-  constructor(set, id, { scale = 1, up = 0, tint = 0.35, colour, driver, passengers, cabinSeed, idleSeed, shape = 0, tall = set.library.get(id)?.tall, soft = set.library.get(id)?.soft } = {}) {
+  constructor(set, id, { scale = 1, up = 0, tint, colour, driver, passengers, cabinSeed, idleSeed, shape = 0, pick, tall = set.library.get(id)?.tall, soft = set.library.get(id)?.soft } = {}) {
     Object.assign(this, { set, id, scale, up, show: true, heading: set.o.h, x: set.o.x, z: set.o.z, v: 0, ground: 0 })
+    // Inserting an unrelated prop in another shot must not change the cast
+    // or the first bench's weathering. Vary subsequent copies of this model.
+    this.copyNumber = 1 + set.things.filter(q => q.id === id).length
+    tint ??= (.35 + (this.copyNumber - 1) * .61803398875) % 1
     this.group = new set.T.Group(); gt.scene.add(this.group)
     const size = set.library.get(id)?.size ?? [1, 1, 1]; this.size = size.map((v) => v * scale)
-    this.loaded = Promise.resolve(); this.make({ tint, colour, shape, tall, soft, driver, passengers, cabinSeed, idleSeed })
+    this.loaded = Promise.resolve(); this.make({ tint, colour, shape, pick, tall, soft, driver, passengers, cabinSeed, idleSeed })
   }
   get middle() { return this.y + this.size[1] / 2 }
   get y() { return this.ground + this.up }
@@ -572,20 +602,33 @@ export class Thing {
   make({ tint, colour, shape, driver, passengers, cabinSeed }) {
     const { Inst, InstAttr, Color } = this.set.T, cat = gt.world.copies.catalog, c = new Color(1, 1, 1)
     // Keep occupancy independent of paint and the browser's random state.
-    const seed = cabinSeed ?? ((this.set.things.length + 1) * .61803398875 % 1)
-    for (const m of cat.models(this.id, shape % (cat.shapes(this.id) || 1))) {
+    const seed = cabinSeed ?? (this.copyNumber * .61803398875 % 1)
+    for (const m of cat.models(this.id, shape % (cat.shapes(this.id) || 1), true)) {
       const raw = m.lods[0].geo
       // Keep chassis and tyre occlusion on a level set. A lifted prop or a
       // paint-reference view must not carry a floating shadow with it.
       const contact = raw.userData?.hubs && !this.up && !this.set.film.paintView
-      const geo = this.set.film.studio && !contact ? swept(raw) : raw
+      // Only vehicles have artificial ground-shadow triangles. Filtering
+      // other assets by height removed feet, plant roots and thin litter.
+      const kind = this.set.library.get(this.id)?.kind
+      const geo = kind === 'street' || (this.set.film.studio && !contact && kind === 'vehicle') ? swept(raw) : raw
       const rig = gt.traffic.rig?.(geo, seed, driver, passengers)
       if (rig) this.rig = rig
-      const q = new Inst(rig?.geometry ?? geo, rig?.material ?? m.material, 1); q.instanceMatrix.array.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
+      let material = rig?.material ?? m.material
+      if (kind === 'street') {
+        // The film order is deterministic even when glTFs and map tiles load
+        // asynchronously. Share one shader program with distinct uniforms.
+        const source = material
+        material = source.clone()
+        material.onBeforeCompile = source.onBeforeCompile
+        material.customProgramCacheKey = source.customProgramCacheKey
+        material.userData.streetSeed = this.copyNumber
+      }
+      const q = new Inst(rig?.geometry ?? geo, material, 1); q.instanceMatrix.array.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])
       if (colour !== undefined) c.set(colour); else m.paint?.(tint, c)
       q.instanceColor = new InstAttr(new Float32Array([c.r, c.g, c.b]), 3)
       if (rig || m.depth) q.customDepthMaterial = rig?.depth ?? m.depth
-      q.castShadow = m.shadow > 0; q.receiveShadow = true; q.frustumCulled = false; q.renderOrder = 20; this.group.add(q)
+      q.castShadow = m.shadow > 0; q.receiveShadow = true; q.frustumCulled = kind === 'street'; q.renderOrder = 20; this.group.add(q)
     }
     if (!this.group.children.length) throw new Error(`${this.id} could not be built`)
   }
@@ -597,7 +640,9 @@ export class Thing {
     this.v = Math.hypot(vx, vz); this.px = this.x; this.pz = this.z
     if (this.turn !== undefined) this.heading = this.set.o.h + (this.turn * Math.PI) / 180
     else if (this.v > 0.2) { const want = Math.atan2(vx, -vz); this.heading += this.rolling ? wrap(want - this.heading) * (1 - Math.exp(-dt * 6)) : wrap(want - this.heading); this.rolling = true }
-    if (this.rig) {
+    // A scheduled handoff can fall between two frame times. Let physics
+    // advance the cabin once, using the final pose for the whole interval.
+    if (this.rig && !(this.set.live && this.set.simulation?.started && this.set.simulation.targets.has(this))) {
       // A deliberate reverse with fixed heading rolls the wheels backwards.
       const forward = vx * Math.sin(this.heading) - vz * Math.cos(this.heading)
       this.rig.step(forward * dt / Math.max(0.0001, this.scale), first ? 0 : wrap(this.heading - previous), dt)
@@ -612,7 +657,13 @@ export class Thing {
 const files = new Map()
 async function model(url, id) {
   const [THREE, { GLTFLoader }, { clone }] = await Promise.all([import('/three/build/three.module.js'), import('/three/examples/jsm/loaders/GLTFLoader.js'), import('/three/examples/jsm/utils/SkeletonUtils.js')])
-  if (!files.has(url)) files.set(url, (async () => { const r = await fetch(url); if (!r.ok) throw new Error(`${id}: ${(await r.text()) || 'no such file next to the film'}`); return new GLTFLoader().loadAsync(url) })())
+  if (!files.has(url)) files.set(url, (async () => {
+    const r = await fetch(url)
+    if (!r.ok) throw new Error(`${id}: ${(await r.text()) || 'no such file next to the film'}`)
+    // Pass the bytes we just fetched to the loader. Resolve .gltf sidecars
+    // relative to the model, including user-supplied files next to the film.
+    return new GLTFLoader().parseAsync(await r.arrayBuffer(), new URL('.', r.url).href)
+  })())
   const f = await files.get(url), scene = clone(f.scene); scene.traverse((o) => { if (o.isMesh) o.geometry = o.geometry.clone() })
   return { THREE, scene, animations: f.animations }
 }
@@ -639,30 +690,51 @@ class Model extends Thing {
   make({ tall, soft, pick, idleSeed }) {
     const known = this.set.library.get(this.id), url = known ? `/models/${known.file}` : `/film/${this.id.replace(/^\.\//, '')}`
     // Choose before the first await: loading order must never change a performance.
-    if (known?.kind === 'animal') idleSeed ??= (this.set.things.filter(q => q.id === this.id).length * .61803398875) % 1
+    const surfaceSeed = this.copyNumber
+    if (known?.kind === 'animal') idleSeed ??= ((this.copyNumber - 1) * .61803398875) % 1
     this.set.waiting.push(this.loaded = (async () => {
       const { THREE, scene, animations } = await model(url, this.id)
+      if (known?.id === 'bench-modular' && pick === undefined) assembleBench(scene)
       if (pick !== undefined) { const all = scene.children.length === 1 && scene.children[0].children.length > 1 && !scene.children[0].isMesh ? scene.children[0] : scene, one = all.children[pick]; if (!one) throw new Error(`${this.id} holds ${all.children.length} things: pick 0 to ${all.children.length - 1}`); for (const c of [...all.children]) if (c !== one) c.removeFromParent() }
       scene.updateMatrixWorld(true)
       const box = new THREE.Box3().setFromObject(scene), c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3())
-      if (soft) round(scene, THREE)
       const k = tall ? tall / size.y : 1
+      if (known && gt.surfaceInputs) prepareSurfaces(scene, known, k * this.scale, gt.surfaceInputs, surfaceSeed)
+      if (soft) round(scene, THREE)
+      if (soft && known?.kind === 'animal' && animations.length) {
+        const { bindAnimal } = await import('./animal-bind.mjs')
+        const { refineHerd } = await import('./animal-contour.mjs')
+        const { preserveWinding } = await import('./animal-winding.mjs')
+        this.afterPose = bindAnimal(THREE, scene, known.id)
+        refineHerd(THREE, scene, known)
+        preserveWinding(THREE, scene)
+      }
       // On its feet, in the middle, front the way everything here faces.
       const turn = new THREE.Group(); if (!known?.origin) scene.position.sub(new THREE.Vector3(c.x, box.min.y, c.z)); turn.add(scene); turn.rotation.y = Math.PI; turn.scale.setScalar(k)
-      scene.traverse((o) => { if (o.isMesh) { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; o.renderOrder = 21 } })
+      scene.traverse(o => {
+        if (!o.isMesh) return
+        o.receiveShadow = true
+        o.castShadow = !o.material.userData?.kitThinGlass
+        o.frustumCulled = !animations.length && known?.kind !== 'animal' && !o.isSkinnedMesh
+        o.renderOrder = 21
+      })
       this.group.add(turn); this.size = [size.x, size.y, size.z].map((v) => v * k * this.scale)
       if (animations.length) { this.mixer = new THREE.AnimationMixer(scene); this.clips = animations }
       // Low-poly coats get the grain of fur, their colours stay.
       if (known?.kind === 'animal') {
         if (animations.length) this.prepareGaits(k)
-        const { cover } = await import('./paint.mjs')
-        const fleece = ['alpaca','llama','sheep'].includes(this.id)
         const long = ['fox','wolf','dog-husky'].includes(this.id)
-        // Keep fur out of the cornea, horns, muzzle and hooves. The husky
-        // export uses numbered slots for the same eye pair as the dog.
-        const part = this.id === 'dog-husky' ? '^Material(?:\\.00[16])?$' : this.id === 'stag' ? '^Material(?:\\.00[13])?$' : '^(?!Eyes?|Hooves|Horns|Muzzle|Nose)'
-        await cover(this, { material: fleece ? 'tex:fur' : 'tex:short-coat', blend: 'multiply', part,
-          size: fleece ? .45 : long ? .38 : .24, rough: fleece ? .85 : .7, amount: fleece ? .75 : long ? .83 : .57, bump: fleece ? .55 : .32 }, this.set.library)
+        // A stag's antlers and coat can share the same named material.
+        // Consult the mesh too. Split the fleece from the short-haired face.
+        const coats = new globalThis.Set()
+        const family = (mat, mesh) => surfaceOf(known, mat.name, mesh.name)
+        scene.traverse(m => { if (m.isMesh) for (const mat of [m.material].flat()) coats.add(family(mat, m)) })
+        for (const type of coats) if (type === 'fleece' || type === 'hair') {
+          const fleece = type === 'fleece'
+          await cover(this, { material: fleece ? 'tex:fur' : 'tex:short-coat', blend: 'multiply',
+            size: fleece ? .45 : long ? .38 : .24, rough: fleece ? .85 : .7, amount: fleece ? .75 : long ? .83 : .57,
+            bump: fleece ? .55 : .32 }, this.set.library, (mat, mesh) => family(mat,mesh) === type)
+        }
         if (!animations.length) this.quadruped = (await import('./animal-rig.mjs')).animalRig(THREE, scene, this.id, k, idleSeed)
       }
     })())
@@ -688,7 +760,7 @@ class Model extends Thing {
       return { clip, pace, action: this.mixer.clipAction(clip), weight: 0 }
     })
   }
-  animalStep(dt) {
+  animalStep(dt, direction = 1) {
     const speed = this.v / Math.max(0.001, Math.abs(this.scale)), [idle, walk, gallop] = this.gaits
     const fast = speed > walk.pace * (this.now === gallop.clip ? 1.65 : 1.95)
     const target = speed < (this.now === idle.clip ? 0.04 : 0.015) ? idle : fast ? gallop : walk
@@ -698,7 +770,7 @@ class Model extends Thing {
       const a = gait.action
       if (gait !== target && gait.weight < 0.0001) { gait.weight = 0; a.stop(); continue }
       if (!a.isRunning()) a.play()
-      a.setEffectiveWeight(gait.weight).setEffectiveTimeScale(gait === idle ? 1 : Math.min(3, speed / gait.pace))
+      a.setEffectiveWeight(gait.weight).setEffectiveTimeScale(gait === idle ? 1 : direction * Math.min(3, speed / gait.pace))
     }
     this.now = target.clip
   }
@@ -719,9 +791,14 @@ class Model extends Thing {
       this.quadruped.step(distance / Math.max(.001, Math.abs(this.scale)), dt, filmTime)
     }
     if (!this.mixer) return
-    if (!this.told && this.gaits) { this.animalStep(dt); this.mixer.update(dt); return }
+    if (!this.told && this.gaits) {
+      const backwards = this.turn !== undefined && (this.x-x)*Math.sin(this.heading) - (this.z-z)*Math.cos(this.heading) < 0
+      this.animalStep(dt, backwards ? -1 : 1)
+      this.mixer.update(dt); this.afterPose?.(); return
+    }
     if (!this.told) { const say = (...w) => w.map((q) => this.clips.find((c) => new RegExp(`(^|[|_ ])${q}$`, 'i').test(c.name))).find(Boolean), want = this.v > 2.6 ? say('gallop', 'run', 'walk') : this.v > 0.1 ? say('walk', 'run') : say('idle'); if (want && want !== this.now) { const a = this.mixer.clipAction(want).reset().play(); if (this.now) this.mixer.clipAction(this.now).crossFadeTo(a, 0.25); this.now = want } }
     this.mixer.update(dt)
+    this.afterPose?.()
   }
 }
 const DOES = { stand: 0, walk: 1, sit: 2, lie: 3, fly: 5 }

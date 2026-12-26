@@ -28,7 +28,7 @@ export function outboard(k: Form, x: number, y: number, z: number, s = 1, cover:
   k.include(f, move(x, y, z, 0, 0, 0, s))
 }
 /** Open Dutch launch. Variant 0 with cushions, 1 under its tarpaulin, 2 varnished. */
-export function sloop(q: number, variant = 0): Form {
+export function sloop(q: number, variant = 0, moored = true): Form {
   const k = new Form(q), near = q >= 0.5, v = variant % 3
   const s: Lines = { length: 6.6, beam: bend([[-0.02, 0.0], [0.12, 0.72, 0.1], [0.45, 1.12, 0.3], [1, 0.95]]), sheer: bend([[0, 0.98], [0.5, 0.72, 0.4], [1, 0.76]]), keel: bend([[0, -0.32], [0.3, -0.42, 0.2], [1, -0.3]]), full: bend([[0, 1.3], [0.3, 0.72, 0.2], [1, 0.52]]), rake: [0.75, 0.25] }
   const h = new Hull(s), skin = v === 2 ? MAHOGANY : PAINT, wl = () => 0.05, stripe = () => 0.11, COIR: Look = { ...ROPE, color: 0xb3a078 }, plush = v === 2 ? cloth(0x8c2a22) : SEAT
@@ -57,9 +57,10 @@ export function sloop(q: number, variant = 0): Form {
   k.box(0.05, 0.5, 0.9, 0.02, FOUL, 0, -0.5, 2.2).box(0.03, 0.62, 0.34, 0.012, FOUL, 0, -0.34, 3.36)
   h.floor(k, { surf: 'wood', color: 0x9c7343, rough: 0.7, ao: 0.8, turn: true }, () => 0.12, 0.2, 0.945)
   // Fore deck with dark joints, a hatch and a bench in front of it
-  deck(k, h, 0.012, 0.2, ALONG, { crown: 0.03, plank: 0.075, inset: 0.02 })
+  const foredeck = deck(k, h, 0.012, 0.2, ALONG, { crown: 0.03, plank: 0.075, inset: 0.02 })
   h.bulkhead(k, WELL, 0.2, 0.1); k.box(h.point(0.2, 1)[0] * 2 - 0.02, 0.05, 0.06, 0.015, TEAK, 0, s.sheer(0.2) + 0.02, h.z(0.2))
-  cleat(k, 0, s.sheer(0.08) + 0.03, h.z(0.08)); k.both((f) => cleat(f, 0.82, 0.785, 3.0))
+  cleat(k, 0, foredeck(0, h.z(0.08)), h.z(0.08))
+  k.both((f) => moored ? cleat(f, 0.82, 0.785, 3.0) : cleat(f, 0.8, 0.786, 3.28, Math.PI / 2))
   // Side lights
   k.box(0.05, 0.05, 0.07, 0.012, { color: 0x1e8a3c, rough: 0.2, glow: 0.7 }, 0.2, s.sheer(0.11) + 0.05, h.z(0.11), 0, 0.3).box(0.05, 0.05, 0.07, 0.012, { color: 0xb01c1c, rough: 0.2, glow: 0.7 }, -0.2, s.sheer(0.11) + 0.05, h.z(0.11), 0, -0.3)
   if (v === 1) {
@@ -84,13 +85,17 @@ export function sloop(q: number, variant = 0): Form {
     k.box(0.05, 0.13, 0.05, 0.01, CHROME, 0.2, 1.0, 0.45).ball(0.02, { color: 0x9c1c1c, rough: 0.4 }, 0.2, 1.075, 0.45, 1, 1, 1, 8)
     if (near) {
       for (const x of [0.32, 0.44]) k.add(new THREE.CylinderGeometry(0.032, 0.032, 0.012, 14), GLOSS, move(x, 0.958, 0.45, 0.3)).add(new THREE.TorusGeometry(0.032, 0.004, 5, 16).rotateX(Math.PI / 2), CHROME, move(x, 0.965, 0.45, 0.3))
-      rolled(k, -0.25, 0.125, -1.0); bucket(k, 0.35, 0.12, -1.25, 0x2d5d86, 0.11)
+      rolled(k, -0.25, 0.12, -1.0); bucket(k, 0.35, 0.12, -1.25, 0x2d5d86, 0.11)
       // Boat hook and paddle along the side
       k.rod([-0.42, 0.15, -1.5], [-0.42, 0.15, 0.6], 0.014, { ...SPAR, color: 0xb98d55 }, 8).tube([[-0.42, 0.15, -1.5], [-0.42, 0.15, -1.62], [-0.38, 0.15, -1.6]], 0.008, BRASS, 6, 5)
     }
     flag(k, [0, 0.76, 3.24], 1.2, 0.52)
   }
   spread(k, 0.3, h, [-1.3, 0.4, 2.0])
+  if (!moored) {
+    if (near && v !== 1) rolled(k, 0, foredeck, h.z(0.145))
+    return k
+  }
   rope(k, [0.02, s.sheer(0.08) + 0.06, h.z(0.08)], [1.12 + QUAY.gap, QUAY.top, -3.9], 0.12); rope(k, [0.82, 0.82, 3.0], [1.12 + QUAY.gap, QUAY.top, 3.9], 0.1)
   return k
 }
@@ -138,7 +143,7 @@ export function canalBoat(q: number, variant = 0): Form {
   tyres(k, h, 0.36, [-5.6, -2.2, 1.2, 4.6], 0.2, 0.74)
   lifebuoy(k, [-1.0, 1.1, z1 - 0.12], [0, 0, 1], 0.27); cleat(k, 0, 0.96, h.z(0.05)); k.both((f) => cleat(f, 1.5, 0.76, h.z(0.97)))
   k.box(0.12, 0.1, 0.1, 0.02, { color: 0xf3f0e0, rough: 0.2, glow: 0.5 }, 0, 1.72, z0 + 0.6)
-  rolled(k, 0.6, 0.86, h.z(0.1), 0.2)
+  rolled(k, 0.6, (x, z) => { const t = z / L + 0.5; return s.sheer(t) + 0.03 - 0.025 * x / s.beam(t) }, h.z(0.1), 0.2)
   // Strip lights along the ridge, lamps on the tables; wipers, side lights, bollards, flag and rail at the stern
   k.both((f) => { f.box(0.05, 0.015, z1 - z0 - 1.4, 0.004, { color: 0xffe9c4, rough: 0.5, glow: 0.55 }, wr - 0.08, yr - 0.03, (z0 + z1) / 2 + 0.3); if (near) for (const i of range(10)) f.lathe([[0.001, 0], [0.035, 0], [0.012, 0.02], [0.012, 0.07], [0.045, 0.075], [0.03, 0.13], [0.001, 0.13]], { color: 0xffd9a0, rough: 0.6, glow: 0.6 }, move(1.55, 0.875, at(i * 1.2 + 1)), 8) })
   k.box(0.1, 0.09, 0.14, 0.02, { color: 0x1e8a3c, rough: 0.2, glow: 0.7 }, 1.32, yt + 0.09, z0 + 0.45).box(0.1, 0.09, 0.14, 0.02, { color: 0xb01c1c, rough: 0.2, glow: 0.7 }, -1.32, yt + 0.09, z0 + 0.45)
@@ -150,7 +155,7 @@ export function canalBoat(q: number, variant = 0): Form {
 }
 
 /** Houseboat: a timber house on a concrete tub. Variant 1 is painted dark with bigger windows. */
-export function houseboat(q: number, variant = 0): Form {
+export function houseboat(q: number, variant = 0, moored = true): Form {
   const k = new Form(q), near = q >= 0.5, r0 = near ? 0.01 : 0, L = 16.5, W = 2.5, dark = variant & 1
   const WALL: Look = { color: dark ? 0x2b3033 : [0x4f6a5a, 0x8d9a94][variant >> 1 & 1], rough: 0.6 }, EDGE: Look = { color: 0xe9e6db, rough: 0.5 }, GLASS: Look = { fx: 'glass', color: 0x0c1213, metal: 0.5 }
   // Tub with a rubbing beam, wooden deck round the house
@@ -206,8 +211,14 @@ export function houseboat(q: number, variant = 0): Form {
   k.box(1.5, 0.05, 0.4, r0, TEAK, 0, 0.95, 6.75).box(1.5, 0.35, 0.05, r0, TEAK, 0, 1.25, 6.56, -0.12).both((f) => f.box(0.06, 0.45, 0.4, r0, TEAK, 0.66, 0.73, 6.75))
   k.both((f) => { const p = steps(-8, -6.3, 2); for (const z of p) f.rod([2.38, 0.5, z], [2.38, 1.4, z], 0.02, GLOSS, 8); f.rod([2.38, 1.4, -8], [2.38, 1.4, -6.3], 0.02, GLOSS, 8).rod([2.38, 0.95, -8], [2.38, 0.95, -6.3], 0.012, GLOSS, 6).rod([2.38, 1.4, -8], [0, 1.4, -8], 0.02, GLOSS, 8).rod([2.38, 0.95, -8], [0, 0.95, -8], 0.012, GLOSS, 6) })
   const gx = W + QUAY.gap
-  k.box(gx + 0.75 - 2.2, 0.05, 0.9, r0, TEAK, (gx + 0.75 + 2.2) / 2, 0.93, 0.0, 0, 0, Math.atan2(QUAY.top + 0.03 - 0.62, gx + 0.75 - 2.2)); if (near) for (const e of [-0.42, 0.42]) k.rod([2.3, 1.45, e], [gx + 0.6, 2.05, e], 0.018, GLOSS, 8).rod([2.3, 0.6, e], [2.3, 1.45, e], 0.018, GLOSS, 8).rod([gx + 0.6, 1.2, e], [gx + 0.6, 2.05, e], 0.018, GLOSS, 8)
-  for (const [z, d] of [[-7.6, -1.3], [7.6, 1.3], [-3.0, 1.4]]) { cleat(k, W - 0.12, 0.52, z); rope(k, [W - 0.12, 0.56, z], [gx + 0.05, QUAY.top, z + d], 0.09, 0.017) }
+  if (moored) {
+    k.box(gx + 0.75 - 2.2, 0.05, 0.9, r0, TEAK, (gx + 0.75 + 2.2) / 2, 0.93, 0.0, 0, 0, Math.atan2(QUAY.top + 0.03 - 0.62, gx + 0.75 - 2.2))
+    if (near) for (const e of [-0.42, 0.42]) k.rod([2.3, 1.45, e], [gx + 0.6, 2.05, e], 0.018, GLOSS, 8).rod([2.3, 0.6, e], [2.3, 1.45, e], 0.018, GLOSS, 8).rod([gx + 0.6, 1.2, e], [gx + 0.6, 2.05, e], 0.018, GLOSS, 8)
+  } else if (near) rolled(k, 2.02, 0.515, -7.7, 0.2)
+  for (const [z, d] of [[-7.6, -1.3], [7.6, 1.3], [-3.0, 1.4]]) {
+    cleat(k, W - 0.12, 0.515, z)
+    if (moored) rope(k, [W - 0.12, 0.56, z], [gx + 0.05, QUAY.top, z + d], 0.09, 0.017)
+  }
   tyres(k, () => W, 0.2, [-6.4, -2.0, 2.3, 6.6], 0.21, 0.5)
   // Name beside the door, bicycle-free clutter: watering can, buckets, a ladder down to the water, a boat hook
   pictured(k, [[[hx + 0.085, 2.02, -0.35], [hx + 0.085, 2.02, -1.25]], [[hx + 0.085, 2.09, -0.35], [hx + 0.085, 2.09, -1.25]]], NAME())
@@ -217,7 +228,7 @@ export function houseboat(q: number, variant = 0): Form {
   return k
 }
 /** Clinker-built rowing boat with thwarts and oars. 0 varnished, 1 painted, 2 forgotten: rainwater and leaves in it. */
-export function rowBoat(q: number, variant = 0): Form {
+export function rowBoat(q: number, variant = 0, moored = true): Form {
   const k = new Form(q), near = q >= 0.5
   const s: Lines = { length: 4.2, beam: bend([[-0.01, 0.01], [0.16, 0.48, 0.12], [0.5, 0.76, 0.3], [1, 0.52]]), sheer: bend([[0, 0.66], [0.5, 0.4, 0.4], [1, 0.52]]), keel: bend([[0, -0.1], [0.3, -0.16, 0.2], [1, -0.1]]), full: bend([[0, 1.2], [0.3, 0.8, 0.2], [1, 0.72]]), rake: [0.35, 0.12] }
   const h = new Hull(s), wood: Look = { surf: 'wood', color: 0x8a5a2e, rough: 0.5 }, inner: Look = { surf: 'wood', color: 0x9a7345, rough: 0.7, ao: 0.75 }
@@ -247,12 +258,16 @@ export function rowBoat(q: number, variant = 0): Form {
     const p = h.point(0.6, 1); k.box(0.05, 0.03, 0.16, 0.008, wood, e * p[0], p[1] + 0.03, p[2]).add(new THREE.TorusGeometry(0.035, 0.006, 5, 14, Math.PI * 1.25).rotateZ(Math.PI * 0.875), ALLOY, move(e * p[0], p[1] + 0.105, p[2], 0, Math.PI / 2)).rod([e * p[0], p[1] + 0.03, p[2]], [e * p[0], p[1] + 0.07, p[2]], 0.007, ALLOY, 6)
   }
   k.lathe([[0.001, 0.0], [0.09, 0.0], [0.11, 0.16], [0.105, 0.16], [0.086, 0.01], [0.001, 0.01]], { color: 0x2d5d86, rough: 0.5 }, move(0.18, 0.03, 0.95), 14)
-  rolled(k, 0, 0.03, h.z(0.2), 0.1); k.add(new THREE.TorusGeometry(0.032, 0.006, 5, 14), ALLOY, move(0, 0.5, -2.12)); rope(k, [0, 0.49, -2.13], [0.75 + QUAY.gap, QUAY.top, -2.7], 0.1, 0.008)
+  rolled(k, 0, 0.284, h.z(0.26), 0.1)
+  if (moored) {
+    k.add(new THREE.TorusGeometry(0.032, 0.006, 5, 14), ALLOY, move(0, 0.5, -2.12))
+    rope(k, [0, 0.49, -2.13], [0.75 + QUAY.gap, QUAY.top, -2.7], 0.1, 0.008)
+  }
   return k
 }
 
 /** Venetian gondola: black, lopsided, with iron prow, red seats and one oar. Variant 1 waits under its blue cover. */
-export function gondola(q: number, variant = 0): Form {
+export function gondola(q: number, variant = 0, moored = true): Form {
   const k = new Form(q), near = q >= 0.5, BLACK: Look = enamel(0x070708), GOLD: Look = { color: 0xc99a3c, rough: 0.22, metal: 1 }, VELVET: Look = { color: 0x7d0f18, rough: 0.9, fx: 'cloth' }
   const s: Lines = { length: 10.8, beam: bend([[-0.01, 0.02], [0.16, 0.36, 0.14], [0.5, 0.7, 0.3], [0.82, 0.42, 0.14], [1.01, 0.03]]), sheer: bend([[0, 1.42], [0.09, 0.92, 0.08], [0.25, 0.56, 0.14], [0.6, 0.5, 0.2], [0.85, 0.72, 0.12], [1, 1.32]]), keel: bend([[0, 0.62], [0.1, 0.22, 0.08], [0.24, -0.1, 0.12], [0.55, -0.2, 0.2], [0.82, -0.04, 0.12], [1, 0.72]]), full: bend([[0, 1], [0.3, 0.42, 0.25], [0.7, 0.42, 0.25], [1, 1]]), rake: [0.25, 0.2] }
   const h = new Hull(s), top = (a: number, b: number, look: Look, drop = 0) => { const ts = steps(a, b, near ? 14 : 4); k.skin([ts.map((t) => { const p = h.point(t, 1); return [-p[0] + 0.01, p[1] - drop, p[2]] as V3 }), ts.map((t) => [0, s.sheer(t) + 0.05 * Math.min(1, s.beam(t) * 2) - drop, h.z(t)] as V3), ts.map((t) => { const p = h.point(t, 1); return [p[0] - 0.01, p[1] - drop, p[2]] as V3 })], look, { flip: true }) }
@@ -287,13 +302,14 @@ export function gondola(q: number, variant = 0): Form {
   k.box(0.7, 0.02, 0.9, 0.004, { color: 0x4a0d12, rough: 0.95, fx: 'cloth' }, 0, 0.7, 3.5, -0.13)
   if (variant & 1) sheet(k, h, cloth(0x1b4b8c), 0.2, 0.84, 0.5, 4, 0.05)
   // It floats heeled to the right, as they are built to
-  const g = new Form(q)
-  rope(g.include(k, new THREE.Matrix4().makeRotationZ(-0.035)), [0.06, 1.0, -4.6], [0.7 + QUAY.gap, QUAY.top, -5.2], 0.12, 0.009)
+  if (!moored && near) rolled(k, 0, (x, z) => { const t = z / s.length + 0.5; return s.sheer(t) + 0.1 * (s.beam(t) - Math.abs(x)) }, h.z(0.15), 0.12)
+  const g = new Form(q).include(k, new THREE.Matrix4().makeRotationZ(-0.035))
+  if (moored) rope(g, [0.06, 1.0, -4.6], [0.7 + QUAY.gap, QUAY.top, -5.2], 0.12, 0.009)
   return g
 }
 
 /** Thai long-tail boat with canopy and a car engine on a pivot. */
-export function longtail(q: number, variant = 0): Form {
+export function longtail(q: number, variant = 0, moored = true): Form {
   const k = new Form(q), near = q >= 0.5, wood: Look = { surf: 'wood', color: 0x8c4f22, rough: 0.45 }, inner: Look = { surf: 'wood', color: 0x9f7748, rough: 0.7, ao: 0.75 }, cols = [[0x1f6f8f, 0xe8b321, 0xc9302c], [0x2c7a45, 0xf0efe6, 0xd9691e]][variant & 1]
   const s: Lines = { length: 11.2, beam: bend([[-0.01, 0.02], [0.14, 0.42, 0.1], [0.42, 0.84, 0.25], [1, 0.62]]), sheer: bend([[0, 1.62], [0.1, 0.98, 0.09], [0.28, 0.6, 0.16], [0.7, 0.5, 0.3], [1, 0.58]]), keel: bend([[0, 0.75], [0.12, 0.12, 0.1], [0.3, -0.16, 0.15], [1, -0.14]]), full: bend([[0, 1.1], [0.35, 0.55, 0.25], [1, 0.42]]), rake: [0.4, 0.15] }
   const h = new Hull(s), below = (d: number) => (t: number) => Math.max(s.keel(t) + 0.02, s.sheer(t) - d)
@@ -327,21 +343,33 @@ export function longtail(q: number, variant = 0): Form {
   k.include(e, move(0, 0.98, 5.15, 0.1)).rod([0, 0.45, 5.2], [0, 1.0, 5.2], 0.045, iron, 10)
   k.rod([0, 1.12, 5.5], [0, 0.12, 8.6], 0.034, iron, 9, 0.026).rod([0, 1.02, 5.7], [0, 0.2, 8.25], 0.012, iron, 6)
   for (const i of range(2)) k.box(0.1, 0.18, 0.014, 0.005, ALLOY, Math.sin(i * 3.14) * 0.05, 0.1 + Math.cos(i * 3.14) * 0.1, 8.62, 0.3, 0.5, i * 3.14)
-  rope(k, [0, 0.75, -4.7], [0.84 + QUAY.gap, QUAY.top, -5.6], 0.15); rolled(k, 0, 0.45, h.z(0.17), 0.13)
+  if (moored) rope(k, [0, 0.75, -4.7], [0.84 + QUAY.gap, QUAY.top, -5.6], 0.15)
+  rolled(k, 0, 0.06, h.z(0.25), 0.13)
   return k
 }
 
 /** Small polyester dinghy with an outboard. Variant 1 is an inflatable, 2 is covered up. */
-export function dinghy(q: number, variant = 0): Form {
+export function dinghy(q: number, variant = 0, moored = true): Form {
   const k = new Form(q), near = q >= 0.5
   if (variant % 3 === 1) {
     // Two tubes that meet in the bow, on a hard floor
     const R = 0.21, TUBE: Look = { color: 0xb9bdc0, rough: 0.55 }, path: V3[] = [[0.62, 0.26, 1.6], [0.64, 0.25, 0.6], [0.63, 0.26, -0.5], [0.5, 0.33, -1.15], [0.22, 0.42, -1.55], [0, 0.44, -1.64]], all: V3[] = [...path, ...path.slice(0, -1).reverse().map(([x, y, z]) => [-x, y, z] as V3)]
     k.tube(all, R, TUBE, near ? 70 : 16, near ? 16 : 8).tube(all.map(([x, y, z]) => [x * 1.32 + Math.sign(x) * 0.012, y - 0.02, z - (Math.abs(x) < 0.3 ? R : 0)] as V3), 0.017, { color: 0x2a3b57, rough: 0.7 }, near ? 70 : 14, 6)
-    k.both((f) => { f.lathe([[R, 0], [R * 0.96, 0.05], [R * 0.62, 0.18], [0.001, 0.24]], { color: 0x2a3b57, rough: 0.6 }, move(0.62, 0.26, 1.6, Math.PI / 2), 18); if (near) for (const z of [-0.6, 0.1, 0.8]) f.box(0.06, 0.03, 0.12, 0.01, TRIM, 0.64 + R * 0.72, 0.26 + R * 0.72, z, 0, 0, -0.8).tube([[0.8, 0.42, z + 0.06], [0.87, 0.4, z + 0.35], [0.8, 0.42, z + 0.64]], 0.008, ROPE, 8, 5) })
+    k.both((f) => {
+      f.lathe([[R, 0], [R * 0.96, 0.05], [R * 0.62, 0.18], [0.001, 0.24]], { color: 0x2a3b57, rough: 0.6 }, move(0.62, 0.26, 1.6, Math.PI / 2), 18)
+      if (!near) return
+      // Grab lines run between successive pads, including the last one at the stern.
+      const pads = [-0.6, 0.1, 0.8, 1.5]
+      pads.forEach((z, i) => {
+        f.box(0.06, 0.03, 0.12, 0.01, TRIM, 0.78, 0.4, z, 0, 0, -0.8)
+        if (i) f.tube([[0.79, 0.41, pads[i - 1] + 0.05], [0.87, 0.4, z - 0.35], [0.79, 0.41, z - 0.05]], 0.008, ROPE, 8, 5)
+      })
+    })
     k.box(0.95, 0.03, 2.6, 0.01, { color: 0x4d5357, rough: 0.8, ao: 0.7 }, 0, 0.1, 0.25).box(0.98, 0.42, 0.05, 0.015, { surf: 'wood', color: 0x7a5a36, rough: 0.6 }, 0, 0.28, 1.42).box(1.08, 0.035, 0.26, 0.01, { surf: 'wood', color: 0x9a7345, rough: 0.6 }, 0, 0.44, 0.35)
     k.lathe([[0.001, -0.2], [0.13, -0.18], [0.14, 0.12], [0.1, 0.16], [0.001, 0.17]], { color: 0xb3201d, rough: 0.5 }, move(-0.25, 0.32, 1.1), 14)
-    outboard(k, 0, 0.32, 1.56, 0.82); rope(k, [0, 0.62, -1.55], [0.85 + QUAY.gap, QUAY.top, -2.3], 0.08, 0.008)
+    outboard(k, 0, 0.32, 1.56, 0.82)
+    if (moored) rope(k, [0, 0.62, -1.55], [0.85 + QUAY.gap, QUAY.top, -2.3], 0.08, 0.008)
+    else if (near) rolled(k, 0, 0.115, -0.8)
     return k
   }
   const s: Lines = { length: 3.7, beam: bend([[-0.01, 0.06], [0.1, 0.46, 0.08], [0.4, 0.76, 0.25], [1, 0.72]]), sheer: bend([[0, 0.62], [0.4, 0.48, 0.3], [1, 0.46]]), keel: bend([[0, -0.08], [0.3, -0.2, 0.2], [1, -0.16]]), full: bend([[0, 0.9], [0.35, 0.5, 0.2], [1, 0.36]]), rake: [0.45, 0.06] }
@@ -358,11 +386,14 @@ export function dinghy(q: number, variant = 0): Form {
     h.floor(k, cream, () => 0.05, 0.2, 0.97, { board: 5, gap: 0 })
     for (const [t, d, y] of [[0.17, 0.42, 0.34], [0.5, 0.3, 0.26], [0.88, 0.36, 0.26]]) { const w = h.wide(t, y, 0.05); h.thwart(k, cream, t, y + 0.02, d, 0.04); h.bulkhead(k, cream, t + (t < 0.4 ? d : -d) * 0.47 / s.length, 0.03, y - 0.01); if (t > 0.4) k.box(w * 1.8, 0.05, d - 0.03, 0.02, { ...SEAT, color: 0x2c4a66 }, 0, y + 0.042, h.z(t)) }
     k.box(0.32, 0.2, 0.22, 0.03, { color: 0xb3201d, rough: 0.5 }, -0.35, 0.11, 1.0).rod([-0.35, 0.21, 1.0], [-0.35, 0.25, 1.0], 0.025, TRIM, 8, 0.025, false)
-    k.rod([0.27, 0.35, -0.8], [0.5, 0.35, 1.1], 0.016, ALLOY, 8).box(0.13, 0.012, 0.42, 0.005, { color: 0x2a5fa0, rough: 0.5 }, 0.25, 0.35, -0.95, 0, -0.12); if (near) rolled(k, 0.05, 0.01, -0.55, 0.12)
+    k.rod([0.27, 0.35, -0.8], [0.5, 0.35, 1.1], 0.016, ALLOY, 8).box(0.13, 0.012, 0.42, 0.005, { color: 0x2a5fa0, rough: 0.5 }, 0.25, 0.35, -0.95, 0, -0.12)
+    if (near) rolled(k, -0.08, 0.36, h.z(0.17), 0.14)
   }
   lettered(k, h, NUMBER(0x101010), 0.12, 0.34, (t) => s.sheer(t) - 0.108, (t) => s.sheer(t) - 0.012, 0.007)
   outboard(k, 0, 0.4, 1.98, 0.9, variant % 3 === 2 ? enamel(0xdfe1df) : undefined)
-  spread(k, 0.2, h, [0.1, 1.1], 0.72); cleat(k, 0, 0.62, -1.62); rope(k, [0, 0.65, -1.62], [0.78 + QUAY.gap, QUAY.top, -2.4], 0.1, 0.009)
+  spread(k, 0.2, h, [0.1, 1.1], 0.72)
+  cleat(k, 0, s.sheer(0.5 - 1.62 / s.length) + 0.02, -1.62)
+  if (moored) rope(k, [0, 0.65, -1.62], [0.78 + QUAY.gap, QUAY.top, -2.4], 0.1, 0.009)
   return k
 }
 

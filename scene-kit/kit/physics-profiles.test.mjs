@@ -20,8 +20,8 @@ function valid(p, id) {
   assert.ok(['topple', 'fracture', 'dent', 'none'].includes(p.response), `${id}: response`)
 }
 
-test('all 328 IDs have authored profiles independent of custom volume estimates', () => {
-  assert.equal(entries.size, 328)
+test('all catalog IDs have authored profiles independent of custom volume estimates', () => {
+  assert.equal(entries.size, 386)
   assert.equal(entries.size, catalog.length)
   for (const entry of catalog) {
     const { id } = entry, p = physicsProfile(entry)

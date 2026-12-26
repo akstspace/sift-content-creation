@@ -2,6 +2,8 @@
 
 Use the solver for props that need to fall, collide, break, or react to a moving subject. Each take has its own world. Existing films keep their choreography until you register a body. The kit loads the local Rapier solver and attaches the visible models after setup and rehearsal. The first live frame is time zero.
 
+Contact friction uses the set's wetness at body creation. Tyre traction uses it each tick. This applies in a studio as well as a mapped location. For a dry floor under rain-spattered props, set `S.physics({wetness:0})` to override the visual setting for the solver.
+
 ## A first shot
 
 ```js

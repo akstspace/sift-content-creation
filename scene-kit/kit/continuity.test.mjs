@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { MeshStandardMaterial } from 'three'
 import { prepareStreet, clearOpening } from './continuity.mjs'
 import { Set as FilmSet } from './director.mjs'
 
@@ -30,7 +31,7 @@ test('studio waits for surface textures once when adding library props', async t
   globalThis.gt = {
     scene: { add() {} }, traffic: {},
     prepareProps() { requests++; return Promise.resolve().then(() => { loaded = true }) },
-    world: { copies: { catalog: { models: () => [{ lods: [{ geo: { attributes: {} } }] }], shapes: () => 1 } } },
+    world: { copies: { catalog: { models: () => [{ material:new MeshStandardMaterial(), lods: [{ geo: { attributes: {} } }] }], shapes: () => 1 } } },
   }
   t.after(() => { delete globalThis.gt })
   const set = Object.assign(Object.create(FilmSet.prototype), {

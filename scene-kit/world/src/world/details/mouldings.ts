@@ -98,7 +98,7 @@ export function bands(t: Site) {
 }
 function plinth(t: Site, f: Front) {
   const { p, pen, st } = t
-  if (f.b.ground > 0) return
+  if (f.machiya || f.b.ground > 0) return
   const h = Math.min(f.low - p.min - 0.06, p.code === 'de' || p.code === 'it' || p.code === 'fr' ? 0.75 : 0.42)
   if (h < 0.18) return
   on(t, f)

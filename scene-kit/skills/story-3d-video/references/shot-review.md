@@ -6,6 +6,41 @@ For a closer look between sheet exposures, use `kit frames film.mjs --only turn 
 
 For a photographic match, keep a baseline and compare a reference at the same crop, lens, pose and moment. If using a generated reference, check where it changed the geometry. Pick a post and follow its shadow: align the direction with `sunRotation` and the length with `hour`. Compare the lit and shaded sides of the same surface before changing `keyLight` and `skyLight`. Set exposure and haze before grading. Inspect contact at feet, tyres and kerbs, the reflected skyline in glass and the boundaries of pools on wet paving. Repeat at a low angle and on adjacent frames to check that reflections track the scene.
 
+### Comparing world builds
+
+For a set of fixed cameras, put a `cameras.mjs` in the film directory. Export an object keyed by camera ID. Each entry takes film options, optional `setup(S)` and a repeatable `frame(S)` for the composition. Store optional photographic targets in `reference/<id>.png` beside the module. The review records their paths for pairing afterwards. Example:
+
+```js
+export default {
+  lane: {
+    place:'35.003,135.775', compass:true, hour:16.3, wetness:.45,
+    crowd:0, traffic:0, animals:0, exposure:1.04, effects:{overcast:.35},
+    frame(S) { S.shoot({x:6.3,z:-8.1,y:1.58}, {x:25.5,z:-9.6,y:1.94}, 40) },
+  },
+}
+```
+
+From the Scene Kit directory run `node tools/world-review.mjs films/study/cameras.mjs films/study/before --only lane`. Rebuild the stage, then repeat with output `films/study/after` and `--baseline films/study/before`. Each run uses one browser at a time, saves PNG and JSON per camera and refuses to overwrite a take. The default width is 1280 at 16:9. Use the same `--width` on both runs.
+
+`STAGE=/absolute/path/to/stage` selects only the compiled world. The director, library, models and materials still come from the current checkout. To compare complete releases, run the tool from each corresponding checkout. The tool checks the camera, film modules, survey availability and light settings. Keep the same map cache, material files and models for both. Use `kit frames` for action and timing.
+
+### Measuring an optimization
+
+From `scene-kit/`, use a fixed-duration shot without dialogue or external cast. Freeze the kit and the map first. Keep the same computer, browser, encoder, resolution, quality, script, camera, sample interval and simulation history. Run one job at a time.
+
+```sh
+node tools/perf-review.mjs films/study/film.mjs out/before --shot turn --at 22-24 --kit /absolute/path/to/frozen/scene-kit
+node tools/perf-review.mjs films/study/film.mjs out/after --shot turn --at 22-24 --reference out/before
+```
+
+The report separates load, rehearsal, draw with PNG readback, and H.264 encode time. It checks the source RGB frames and decoded video frames independently. The clip has no audio. Compare the same set of project files, counting the stage, source and required runtime assets once each. Keep dependencies, films, caches and review outputs separate. `node tools/verify-pictures.mjs` verifies the built packs against the source WebPs. Keep packs binary when deploying them; transcoding or minifying them changes the payload.
+
+On Node 22.12–22.17 use `node --experimental-strip-types tools/verify-pictures.mjs`. `node tools/bake-review.mjs` checks a static studio, movement, a camera cut and grade changes.
+
+Use the counters to distinguish geometry work from elapsed time. Check clipping at cuts, mirrors and the edges of the frame. A moving camera changes the sun's shadow cascades even on a static set. Preserve every simulation tick: a hidden actor can still cast a shadow, trigger a collision or appear in glass. Report repeated runs and timing variability before extrapolating a short benchmark to a film.
+
+For time-of-day matching, `node tools/hour-review.mjs films/study/cameras.mjs films/study/hours --only lane` captures dawn, noon, golden hour, blue hour and night at the same camera. Supply targets as `reference/lane-dawn.png`, `lane-noon.png`, `lane-gold.png`, `lane-blue.png` and `lane-night.png`. This check uses a clear sky, automatic exposure and high quality. Keep moving extras out of the study. Compare the colour of the sky with open shade, the length of wet reflections, legibility of window interiors and detail in the brightest lamps. Then inspect the actual shot at delivery settings.
+
 ## Acting and camera
 
 - **Gaze:** Let the eyes find the target a few frames before the head. Move the chest later and by a smaller angle. For an object in the hand, aim `eyeX` and `eyeY` at it and try `converge: .25`. Release convergence when attention moves across the room. `read` and `inspect` include this change.

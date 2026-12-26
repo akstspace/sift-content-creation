@@ -16,7 +16,7 @@ export function corners(t: Site) {
   const white = p.rand(428) * 4, c: Paint = slats ? dim(trim(p.wall.color), 0.7) : sheet ? dim(metal(p.wall.color.map((v) => Math.min(0.8, v * 1.25 + 0.03)) as RGB), 1) : region === 'nl-za' ? trim([0.7, 0.69, 0.64]) : code === 'jp' || code === 'th' ? dim(trim(p.wall.color), 0.6) : code === 'us' ? trim(([[0.68, 0.67, 0.62], [0.68, 0.67, 0.62], [0.6, 0.55, 0.42], [0.09, 0.1, 0.1]] as RGB[])[Math.floor(white)]) : st.trim
   const y0 = Math.max(p.min, 0.03), w = sheet || slats ? 0.07 : 0.13, o = sheet ? 0.02 : 0.034
   for (const f of t.fronts) {
-    if (f.grade === 0 || f.bent || f.q.l < 2 || !spare(t, 600)) continue
+    if (f.machiya || f.grade === 0 || f.bent || f.q.l < 2 || !spare(t, 600)) continue
     on(t, f)
     const from = f.b.ground > 0 ? p.min + f.b.ground + 0.1 : y0
     if (wood || sheet) {
@@ -116,7 +116,7 @@ export function seams(t: Site) {
 /** Small roofs of thatch, tile or tin that lean on the wall between ground floor and first floor. */
 export function pentice(t: Site) {
   const { p, pen, region } = t, { code, hood } = p, f = t.main
-  if (!f || f.office || f.b.floors < 2 && f.b.ground === 0 || f.bent || p.min > 0.5) return
+  if (!f || f.machiya || f.office || f.b.floors < 2 && f.b.ground === 0 || f.bent || p.min > 0.5) return
   const old = code === 'jp' && (hood === 'old' && p.rand(740) < (region === 'jp-ky' ? 0.9 : 0.4)) || region === 'in-ka' && hood !== 'flats' && hood !== 'biz' && p.rand(740) < 0.5 || region === 'cn-jn' && hood === 'old' && p.rand(740) < 0.3
   if (!old) return
   on(t, f)

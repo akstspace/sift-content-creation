@@ -17,7 +17,20 @@ function pack(code: string) {
   if (!p) loaded.set(code, (p = new Promise((ok) => {
     const s = document.createElement('script')
     s.src = new URL(`packs/${code}.js`, document.baseURI).href
-    s.onload = () => ok((globalThis as { GT_PACKS?: Record<string, Pack> }).GT_PACKS?.[code] ?? null)
+    s.onload = () => {
+      const { GT_PACKS, GT_WEBP } = globalThis as { GT_PACKS?: Record<string, Pack>; GT_WEBP?: Record<string,string> }
+      const data = GT_PACKS?.[code]
+      if (!data || !data.pics || !data.meta) { loaded.delete(code); return ok(null) }
+      if (code==='shared') {
+        if (Object.values(data.pics).some(v=>!GT_WEBP?.[v])) { loaded.delete(code); return ok(null) }
+        return ok(data)
+      }
+      if (!Object.values(data.pics).some(v=>v.startsWith('webp:shared/'))) return ok(data)
+      pack('shared').then(shared=>{
+        if (!shared) loaded.delete(code)
+        ok(shared ? data : null)
+      })
+    }
     s.onerror = () => { loaded.delete(code); ok(null) }
     document.head.append(s)
   })))

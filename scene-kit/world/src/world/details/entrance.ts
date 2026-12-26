@@ -8,7 +8,7 @@ import { bush, leaves } from './plants'
 /** Front doors: raised on steps where that is the custom, framed, sheltered and lit. */
 export function entrance(t: Site) {
   const { p, pen, st } = t, f = t.main, d = f?.door
-  if (!f || !d || p.min > 0.5 || p.area < 34) return
+  if (!f || f.machiya || !d || p.min > 0.5 || p.area < 34) return
   on(t, f)
   const { code, hood } = p, stoop = odds(t, 'stoop', 500), old = hood === 'old' || hood === 'row', r = dice(t, 501), size = sizeOf(p, p.look.doors, f.b.door), room = f.garden
   /* How far the door is lifted off the street. */

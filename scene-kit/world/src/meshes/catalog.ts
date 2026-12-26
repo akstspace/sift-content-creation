@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import type { Catalog, Model } from '../world/copies'
 import type { Country } from '../world/looks/types'
-import { boat, variants as boatVariants } from './boats'
+import { boat, hullCoat, variants as boatVariants } from './boats'
 import { BOATS, TREES, VEHICLES, type BoatId, type StreetId, type TreeId, type VehicleId } from './ids'
 import { PLANTS, plant, type PlantId } from './plants'
 import { street, streetGlass, streetSolid, variants as streetVariants } from './street'
@@ -36,7 +36,7 @@ export function catalogFor(country: Country): Catalog {
   return {
     shapes: (id) => id.startsWith('tree:') ? VARIANTS[id.slice(5) as TreeId] ?? 0
       : has(VEHICLES, id) ? vehicleVariants(id as VehicleId) : has(BOATS, id) ? boatVariants(id as BoatId) : has(PLANTS, id) ? 1 : streetVariants(id as StreetId, country.code),
-    models(id, shape): Model[] {
+    models(id, shape, authored = false): Model[] {
       if (id.startsWith('tree:')) {
         const kind = id.slice(5)
         if (!has(TREES, kind)) return []
@@ -48,9 +48,10 @@ export function catalogFor(country: Country): Catalog {
         return [{ lods: [{ geo: p.near, upTo: p.swap }, { geo: p.far, upTo: p.cull }], material: foliage, depth: foliageDepth, shadow: 40, paint: treeTint }]
       }
       if (has(VEHICLES, id) || has(BOATS, id)) {
-        const afloat = has(BOATS, id), v = afloat ? boat(id as BoatId, shape) : vehicle(id as VehicleId, shape)
+        const afloat = has(BOATS, id), v = afloat ? boat(id as BoatId, shape, !authored) : vehicle(id as VehicleId, shape)
         return [{
-          lods: [...(v.mid ? [{ geo: v.near, upTo: v.midAt! }, { geo: v.mid, upTo: v.swap }] : [{ geo: v.near, upTo: v.swap }]), { geo: v.far, upTo: v.cull }], material: coat, shadow: 90, paint, y: afloat ? -1.25 : 0,
+          lods: [...(v.mid ? [{ geo: v.near, upTo: v.midAt! }, { geo: v.mid, upTo: v.swap }] : [{ geo: v.near, upTo: v.swap }]), { geo: v.far, upTo: v.cull }],
+          material: afloat ? hullCoat : coat, shadow: 90, paint, y: afloat ? -1.25 : 0,
         }]
       }
       const s = street(id as StreetId, country.code, shape), dyes = COLOURS[id as StreetId]

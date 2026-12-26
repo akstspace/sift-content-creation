@@ -2,6 +2,11 @@
 
 /** One piece of the water's outline. nx, nz points towards the water. */
 export interface Edge { ax: number; az: number; bx: number; bz: number; nx: number; nz: number }
+/** Winding is the sign of the signed XZ area, reversed on holes. */
+export function waterEdge(ax: number, az: number, bx: number, bz: number, winding: number): Edge {
+  const s = winding / Math.hypot(bx - ax, bz - az)
+  return { ax, az, bx, bz, nx: (az - bz) * s, nz: (bx - ax) * s }
+}
 export interface ShoreOpts {
   seed: number
   /** a muddy bank instead of a wall */
@@ -40,7 +45,7 @@ const LEVEL = -1.25, FOOT = -1.75, RIM = -0.16
 type RGB = [number, number, number]
 type P3 = [number, number, number]
 interface Look { c: RGB; layer: number; rough: number; metal?: number }
-const BRICK: Look = { c: [0.088, 0.072, 0.052], layer: LAYER.quay, rough: 0.82 }
+const BRICK: Look = { c: [0.115, 0.069, 0.052], layer: LAYER.quay, rough: 0.82 }
 const STONE: Look = { c: [0.2, 0.192, 0.17], layer: LAYER.granite, rough: 0.8 }
 const JOINT: Look = { c: [0.035, 0.034, 0.026], layer: -1, rough: 0.95 }
 const IRON: Look = { c: [0.045, 0.032, 0.026], layer: LAYER.rust, rough: 0.7, metal: 0.55 }
@@ -194,14 +199,6 @@ export function buildShore(edges: Edge[], opts: ShoreOpts): ShoreData {
     }
   }
 
-  /** A course of stone that sticks out of the brickwork. */
-  function course(c: Chain, s0: number, s1: number) {
-    const l = dim(STONE, 0.6 + rnd() * 0.25), P = c.point.bind(c), u0 = s0 + 1, u1 = s1 + 1, e = s1 - 0.012
-    o.quad(P(s0, 0.055, -0.62), P(e, 0.055, -0.62), P(e, 0.05, -0.47), P(s0, 0.05, -0.47), l, u0, u1)
-    o.quad(P(s0, 0.05, -0.47), P(s1, 0.05, -0.47), P(s1, 0.005, -0.45), P(s0, 0.005, -0.45), dim(l, 1.2), u0, u1)
-    o.quad(P(e, 0.035, -0.62), P(s1, 0.035, -0.62), P(s1, 0.03, -0.47), P(e, 0.03, -0.47), JOINT)
-  }
-
   /** Timber that boats rub against, on a concrete wall. */
   function fenderBeam(c: Chain, s0: number, s1: number) {
     const l = dim(TIMBER, 0.8 + rnd() * 0.4), P = c.point.bind(c), a = s0 + 0.015, b = s1 - 0.015
@@ -292,7 +289,7 @@ export function buildShore(edges: Edge[], opts: ShoreOpts): ShoreData {
       ribbon(c, s0, s1, 0.035, 0.035, 0.95, 0)
       if (hid[i]) continue
       stone(c, s0, s1, i > 0 ? hid[i - 1] : !c.closed, i < n - 1 ? hid[i + 1] : !c.closed)
-      if (style === 'brick') course(c, s0, s1); else if (style === 'concrete') fenderBeam(c, s0, s1)
+      if (style === 'concrete') fenderBeam(c, s0, s1)
       if (!roomy) continue
       if (m > ladderAt) { ladderAt = m + 45 + rnd() * 50; ladder(frame(c, m, 0)) }
       else if (m > postAt) {

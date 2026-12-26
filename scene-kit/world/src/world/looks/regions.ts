@@ -206,9 +206,12 @@ export const REGIONS: Record<string, Region[]> = {
   jp: [
     {
       id: 'kansai', name: 'Kyoto and Nara', near: [[35, 135.77, 28], [34.68, 135.83, 14]],
+      looks: { old: { shapes: [['gable', 6], ['hip', 1], ['flat', 2]], floors: [2, 3], bay: 2.05, shopOdds: 0.48 } },
+      roofs: { old: [[{ surface: 'jp-kawara', tints: [0x55585e, 0x48494c, 0x656567] }, 8]] },
+      shops: { old: [['jp-shop-machiya', 8]], row: [['jp-shop-machiya', 4]] },
       windows: { old: [['jp-ky-machiya', 10], ['jp-ky-sudare', 8], ['jp-ky-mushiko', 5]], row: [['jp-ky-machiya', 5], ['jp-ky-sudare', 4], ['jp-ky-modern', 3]], villa: [['jp-ky-modern', 4]], flats: [['jp-ky-modern', 5]] },
       doors: { old: [['jp-ky-door', 10], ['jp-ky-gate', 2]], row: [['jp-ky-door', 5]], villa: [['jp-ky-gate', 6]] },
-      walls: { old: [[{ surface: 'jp-juraku', tints: [0xb79f74, 0xc9b48a, 0xa58d68] }, 8]], row: [[{ surface: 'jp-juraku', tints: [0xb79f74, 0xc9b48a, 0xa58d68] }, 5]], villa: [[{ surface: 'jp-juraku', tints: [0xb79f74, 0xc9b48a, 0xa58d68] }, 5]] },
+      walls: { old: [[{ surface: 'jp-juraku', tints: [0xb79f74, 0xc9b48a, 0xa58d68] }, 8], [{ surface: 'jp-yakisugi' }, 4]], row: [[{ surface: 'jp-juraku', tints: [0xb79f74, 0xc9b48a, 0xa58d68] }, 5]], villa: [[{ surface: 'jp-juraku', tints: [0xb79f74, 0xc9b48a, 0xa58d68] }, 5]] },
     },
     {
       id: 'north', name: 'Hokkaido and Tohoku', near: [[43.1, 142, 260], [39.6, 140.8, 200]],

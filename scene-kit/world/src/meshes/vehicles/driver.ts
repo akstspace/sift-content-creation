@@ -199,8 +199,16 @@ function legs(person: Form, x: number, seat: number, z: number, floor: number) {
   }
 }
 
+/** Follow the cushion from the shoulders down, including the belt. Shearing
+ * preserves seated height and leaves the head and steering joints upright. */
+function seatedTorso(person: Form, shoulder: number, slope: number, draw: (body: Form) => void) {
+  if (!slope) return draw(person)
+  const lean = new THREE.Matrix4().makeShear(0, 0, 0, slope, 0, 0).setPosition(0, 0, -slope * shoulder)
+  person.copies(draw, lean)
+}
+
 /** Seated figure for exterior shots. The hands meet the actual steering rim, including in right-hand-drive cabins. */
-export function driver(k: Form, x: number, seat: number, z: number, roof: number, wheel: THREE.Matrix4, r: number, gripAngle?: number) {
+export function driver(k: Form, x: number, seat: number, z: number, roof: number, wheel: THREE.Matrix4, r: number, gripAngle?: number, slope = 0) {
   const near = k.q >= 1, person = new Form(k.q), top = Math.min(seat + 0.86, roof - 0.045), shoulder = top - 0.315
   const crown = move(x, top, z + 0.045)
   person.joint(crown, () => person.add(head(near), { fx: 'face', rough: 0.75, ao: 0.58 }, crown), 'head')
@@ -210,14 +218,18 @@ export function driver(k: Form, x: number, seat: number, z: number, roof: number
   // Carry the fitted rider garment into the seat without a seam across the chest.
   const open = near && gripAngle !== undefined
   if (open) coatBody(person, seat + .04, z + .064, shoulder, z + .044, false)
-  else {
-    person.ball(1, shirt, x, mid, z + 0.07, 0.195, shoulder - mid + 0.07, 0.136, 16)
-    person.ball(1, shirt, x, shoulder - 0.035, z + 0.07, 0.224, 0.096, 0.115, 14)
-  }
+  else seatedTorso(person, shoulder, slope, body => {
+    body.ball(1, shirt, x, mid, z + 0.07, 0.195, shoulder - mid + 0.07, 0.136, 16)
+    body.ball(1, shirt, x, shoulder - 0.035, z + 0.07, 0.224, 0.096, 0.115, 14)
+    if (near && x) {
+      const side = Math.sign(x)
+      body.sweep([[x + side * 0.16, shoulder + 0.017, z + 0.028], [x + side * 0.11, shoulder - 0.06, z - 0.047], [x, mid, z - 0.077], [x - side * 0.15, seat, z - 0.015]], [[-0.023, -0.002], [0.023, -0.002], [0.023, 0.002], [-0.023, 0.002]], trousers, { up: [0, 0, -1] })
+    }
+  })
   for (const s of [-1, 1]) {
     const grip = new THREE.Vector3(s * r * (x ? 0.96 : 1), x ? r * 0.28 : 0, 0).applyMatrix4(wheel)
-    const arm: V3 = [x + s * 0.18, shoulder - 0.03, z + 0.07]
-    const elbow: V3 = [x + s * 0.232, Math.min(shoulder - 0.2, grip.y - 0.09), (z + grip.z) / 2 + 0.06]
+    const arm: V3 = [x + s * 0.18, shoulder - 0.03, z + 0.07 - 0.03 * slope]
+    const elbow: V3 = [x + s * 0.232, Math.min(shoulder - 0.2, grip.y - (slope ? 0.055 : 0.09)), (z + grip.z) / 2 + (slope ? 0.085 : 0.06)]
     if (open) {
       const hand: V3 = [grip.x, grip.y, grip.z]
       limb(person, [s*.151, shoulder-.034, z+.024], elbow, hand, [
@@ -232,32 +244,30 @@ export function driver(k: Form, x: number, seat: number, z: number, roof: number
     person.joint(wheel, () => person.ball(0.045, skin, grip.x, grip.y, grip.z, 0.87, 1.15, 1, 10))
   }
   if (!x) legs(person, x, seat, z, seat - 0.37)
-  if (near && x) {
-    const side = Math.sign(x)
-    person.sweep([[x + side * 0.16, shoulder + 0.017, z + 0.028], [x + side * 0.11, shoulder - 0.06, z - 0.047], [x, mid, z - 0.077], [x - side * 0.15, seat, z - 0.015]], [[-0.023, -0.002], [0.023, -0.002], [0.023, 0.002], [-0.023, 0.002]], trousers, { up: [0, 0, -1] })
-  }
   k.occupant(person)
 }
 
 /** Relaxed shoulders, forearms resting in the lap. Buses use the lighter head mesh throughout. */
-export function passenger(k: Form, x: number, seat: number, z: number, roof: number, kind: Exclude<CabinSeat['kind'], 'driver'>, floor?: number) {
+export function passenger(k: Form, x: number, seat: number, z: number, roof: number, kind: Exclude<CabinSeat['kind'], 'driver'>, floor?: number, slope = 0) {
   const bus = kind === 'bus', near = k.q >= 1, person = new Form(bus ? k.q * 0.7 : k.q)
   const top = Math.min(seat + 0.84, roof - 0.065), shoulder = top - 0.31, mid = (seat + shoulder) / 2
   const crown = move(x, top, z + 0.04)
   person.joint(crown, () => person.add(head(near && !bus), { fx: 'face', rough: 0.75, ao: 0.58 }, crown), 'passenger')
   person.rod([x, shoulder - 0.05, z + 0.055], [x, shoulder + 0.09, z + 0.04], 0.061, skin, 9, 0.054)
-  person.ball(1, shirt, x, mid, z + 0.045, 0.166, shoulder - mid + 0.075, 0.122, 12)
-  person.ball(1, shirt, x, shoulder - 0.04, z + 0.04, 0.195, 0.094, 0.11, 12)
-  if (near || floor !== undefined) for (const s of [-1, 1]) {
-    const elbow: V3 = [x + s * 0.155, seat + 0.19, z], hand: V3 = [x + s * 0.05, seat + 0.16, z - 0.18]
-    person.rod([x + s * 0.137, shoulder - 0.04, z + 0.04], elbow, 0.058, shirt, 8, 0.048)
-    person.rod(elbow, hand, 0.05, shirt, 8, 0.034).ball(0.045, skin, ...hand, 0.94, 0.82, 1.3, 8)
-  }
+  seatedTorso(person, shoulder, slope, body => {
+    body.ball(1, shirt, x, mid, z + 0.045, 0.166, shoulder - mid + 0.075, 0.122, 12)
+    body.ball(1, shirt, x, shoulder - 0.04, z + 0.04, 0.195, 0.094, 0.11, 12)
+    if (near || floor !== undefined) for (const s of [-1, 1]) {
+      const elbow: V3 = [x + s * 0.155, seat + 0.19, z], hand: V3 = [x + s * 0.05, seat + 0.16, z - 0.18]
+      body.rod([x + s * 0.137, shoulder - 0.04, z + 0.04], elbow, 0.058, shirt, 8, 0.048)
+      body.rod(elbow, hand, 0.05, shirt, 8, 0.034).ball(0.045, skin, ...hand, 0.94, 0.82, 1.3, 8)
+    }
+    if (near && !bus && floor === undefined && x) {
+      const side = Math.sign(x)
+      body.sweep([[x + side * 0.135, shoulder + 0.012, z], [x + side * 0.09, shoulder - 0.063, z - 0.056], [x, mid, z - 0.083], [x - side * 0.14, seat, z - 0.04]], [[-0.02, -0.002], [0.02, -0.002], [0.02, 0.002], [-0.02, 0.002]], trousers, { up: [0, 0, -1] })
+    }
+  })
   if (floor !== undefined) legs(person, x, seat, z, floor)
-  if (near && !bus && floor === undefined && x) {
-    const side = Math.sign(x)
-    person.sweep([[x + side * 0.135, shoulder + 0.012, z], [x + side * 0.09, shoulder - 0.063, z - 0.056], [x, mid, z - 0.083], [x - side * 0.14, seat, z - 0.04]], [[-0.02, -0.002], [0.02, -0.002], [0.02, 0.002], [-0.02, 0.002]], trousers, { up: [0, 0, -1] })
-  }
   // Only a pedal-powered bench uses these weights (selected by the driver's role).
   k.occupant(person, kind, floor === undefined ? undefined : { hip: seat + .1, shoulder, role: 'bench' })
 }

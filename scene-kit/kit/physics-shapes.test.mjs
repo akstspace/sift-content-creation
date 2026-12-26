@@ -34,7 +34,7 @@ function contains(p, point) {
 const hits = (id, ...point) => shapes(id).some(p => contains(p, point))
 
 test('every catalogue entry yields valid independent primitives in scaled Thing coordinates', () => {
-  assert.ok(byId.size >= 328)
+  assert.ok(byId.size >= 386)
   for (const entry of library) {
     const { id, kind, size, base } = entry, scale = .017, parts = shapes(id)
     assert.ok(parts.length > 0 && parts.length <= 18, id)
@@ -103,6 +103,8 @@ test('foot origin, authored seats, backs and open spaces between supports', () =
     assert.ok(hits(id, 0, .435, 0) && hits(id, 0, .71, id === 'armchair' ? .29 : .242), id)
   }
   assert.ok(!hits('stop-shelter', 0, 1.6, 0) && hits('stop-shelter', 0, 1.6, .66))
+  assert.ok(hits('bench-modular', 1, .72, .29) && !hits('bench-modular', -1, .72, .29))
+  assert.ok(hits('bench-modular', 0, .05, 0) && !hits('bench-modular', 1, .05, 0))
   assert.ok(hits('lamp-wall', 0, 3, -.45) && !hits('lamp-wall', 0, 1, -.45))
   assert.ok(hits('signal-us', 5.2, 6, -.21) && !hits('signal-us', 5.2, 2, -.21))
   assert.ok(hits('signal-jp', -2.95, 5.28, -.18) && !hits('signal-jp', 2.95, 5.28, -.18))

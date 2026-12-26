@@ -161,24 +161,32 @@ export function cabin(k: Form, s: CarSpec, on: Rays, near: boolean) {
     k.box(0.25, 0.15, 0.016, 0.004, { color: 0x07090b, rough: 0.08, ao: 0.8 }, 0, belt - (s.lamp === 'old' ? 0.07 : -0.03), d0 + 0.4, -0.15)
     k.box(0.16, 0.2, 0.62, 0.03, DASH, 0, belt - 0.42, s.seats[0] - 0.02).rod([0, belt - 0.33, s.seats[0] - 0.24], [0, belt - 0.24, s.seats[0] - 0.22], 0.016, TRIM, 8, 0.021, false)
   }
-  const wheel = move(x, belt - 0.05, d0 + 0.53, 0.42), RIM: Look = { color: 0x1d1d1f, rough: 0.5, ao: 0.9 }
+  // Keep the upright driving position in the older cabins. In modern ones the
+  // front row follows the backrest, with the column extended on deep dashboards.
+  const modern = s.lamp !== 'old' && s.lamp !== 'round' && !(s.lamp === 'halogen' && s.handle === 'flap')
+  const rake = 0.24, slope = modern ? Math.tan(rake) : 0
+  const wheelZ = modern ? Math.max(d0 + 0.53, s.seats[0] - 0.48) : d0 + 0.53
+  const wheel = move(x, belt - 0.05, wheelZ, 0.42), RIM: Look = { color: 0x1d1d1f, rough: 0.5, ao: 0.9 }
   k.joint(wheel, () => {
     k.add(new THREE.TorusGeometry(0.182, 0.0155, near ? 7 : 3, near ? 30 : 10), RIM, wheel)
     if (near) k.boxAt(0.13, 0.1, 0.05, 0.02, RIM, wheel).boxAt(0.35, 0.03, 0.016, 0.006, RIM, wheel).boxAt(0.03, 0.17, 0.016, 0.006, RIM, wheel.clone().multiply(move(0, -0.09, 0)))
   })
-  driver(k, x, belt - 0.35, s.seats[0], hit(on.F, [x, belt, s.seats[0]], [0, 1, 0]).y, wheel, 0.182)
+  const driverZ = s.seats[0] + (modern ? 0.095 : 0)
+  const ceiling = (sx: number, z: number) => hit(on.F, [sx, belt, z], [0, 1, 0]).y
+  driver(k, x, belt - 0.35, driverZ, ceiling(x, driverZ + (modern ? 0.045 : 0)), wheel, 0.182, undefined, slope)
   s.seats.forEach((z, row) => {
     const h = belt - 0.38, last = row === s.seats.length - 1 && row > 0
     for (const sx of last && s.seats.length === 2 ? [-0.235 * W, 0, 0.235 * W] : [-0.205 * W, 0.205 * W]) {
       if (row || Math.sign(sx) !== Math.sign(x)) {
-        const ceiling = hit(on.F, [sx, belt, z + 0.09], [0, 1, 0]).y
-        passenger(k, sx, h + 0.03, z, ceiling, !row ? 'front' : !sx ? 'middle' : s.taxi ? 'taxi' : 'window')
+        const front = !row && modern, passengerZ = z + (front ? 0.12 : 0)
+        const kind = !row ? 'front' : !sx ? 'middle' : s.taxi ? 'taxi' : 'window'
+        passenger(k, sx, h + 0.03, passengerZ, ceiling(sx, passengerZ + (front ? 0.04 : 0.09)), kind, undefined, front ? slope : 0)
       }
       const wide = 0.5 * Math.min(1, W / 1.75) * (row ? 0.88 : 1)
       const pad = (w: number, d: number, e: number, m: THREE.Matrix4, l = seat) => k.add(pillow(w, d, e, near ? (row ? 7 : 9) : 5), l, m)
       if (near || !row) pad(wide, 0.18, 0.54, move(sx, h - 0.06, z))
-      pad(wide, 0.68, 0.17, move(sx, h + 0.27, z + 0.28, 0.24))
-      if (near && !row) for (const e of [-1, 1]) { pad(0.1, 0.14, 0.46, move(sx + e * wide * 0.42, h + 0.01, z), edge); pad(0.1, 0.5, 0.2, move(sx + e * wide * 0.42, h + 0.23, z + 0.25, 0.24), edge) }
+      pad(wide, 0.68, 0.17, move(sx, h + 0.27, z + 0.28, rake))
+      if (near && !row) for (const e of [-1, 1]) { pad(0.1, 0.14, 0.46, move(sx + e * wide * 0.42, h + 0.01, z), edge); pad(0.1, 0.5, 0.2, move(sx + e * wide * 0.42, h + 0.23, z + 0.25, rake), edge) }
       // Head restraints only where they fit under the roof.
       const roof = hit(on.F, [sx, h, z + 0.42], [0, 1, 0]).y
       if (roof < h + 0.79 || (row && z + 0.45 > s.cab.back(h + 0.7) - 0.08)) continue

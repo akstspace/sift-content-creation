@@ -24,11 +24,17 @@ for (const id of ['dog-pug', 'cow-spotted', 'sheep', 'llama', 'pig', 'zebra']) t
   assert.equal(face.material.metalness,0)
   assert.ok(face.material.roughness > .8)
   const blink = face.geometry.morphAttributes.position[0]
-  const { position, color } = face.geometry.attributes
+  const { position, color, faceRoughness } = face.geometry.attributes
+  assert.equal(faceRoughness.count, position.count)
+  assert.ok(faceRoughness.array.every(v => v >= .15 && v <= .7))
+  const shader = { ...T.ShaderLib.standard, uniforms:{} }
+  face.material.onBeforeCompile(shader)
+  assert.match(shader.fragmentShader, /float roughnessFactor = vFaceRough/)
   // Both catchlights collapse with their entire column of iris vertices.
   const glints = new Set()
   for (let j = 0; j < position.count; j++) if (color.getX(j) > .99) {
     glints.add(Math.sign(position.getX(j)))
+    assert.ok(faceRoughness.getX(j) < .2)
     assert.ok(Math.abs(position.getZ(j)-blink.getZ(j)) > .01)
     for (const k of [j-1,j+1]) {
       assert.equal(blink.getX(j),blink.getX(k))
@@ -76,6 +82,8 @@ for (const id of ['dog-pug', 'cow-spotted', 'sheep', 'llama', 'pig', 'zebra']) t
     m.material.onBeforeCompile(shader)
     assert.ok(shader.vertexShader.includes('coatBind ='))
     assert.ok(shader.fragmentShader.includes('float hollow') && shader.uniforms.jawFit.value.w > 0)
+    assert.match(shader.fragmentShader, /kitCoatMask = smoothstep\(\.8, 1\.24, socketDist\)/)
+    if (['llama','cow-spotted','zebra','sheep'].includes(id)) assert.match(shader.fragmentShader,/kitCoatMask \*= 1\. - hoof/)
     const p = m.geometry.attributes.position
     const { color, skinWeight, skinIndex } = m.geometry.attributes
     assert.ok(m.material.vertexColors && color.count === p.count && color.array.every(Number.isFinite))
